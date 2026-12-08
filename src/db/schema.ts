@@ -4,6 +4,7 @@ import {
   boolean,
   check,
   date,
+  index,
   integer,
   numeric,
   pgEnum,
@@ -961,3 +962,99 @@ export const asientoLineasRelations = relations(asientoLineas, ({ one }) => ({
     references: [planCuentas.id],
   }),
 }));
+
+/* ── Reportes y sugerencias (adenda v1.6) ──────────────────────
+ * Backlog del sistema: bugs, mejoras, sugerencias, consultas y adendas.
+ * Port del módulo de Ohlimpia (tabla `sugerencias` + `sugerencia_adjuntos`)
+ * con prioridad, estado en cinco pasos e hilo de comentarios. Tipo, módulo,
+ * prioridad y estado son text validado por Zod (features/sugerencias/schema)
+ * para poder sumar valores sin migrar un enum.
+ * ───────────────────────────────────────────────────────────── */
+
+export const sugerencias = pgTable("sugerencias", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  /** Número corto para nombrarlo ("#12"). */
+  numero: integer("numero").generatedAlwaysAsIdentity().notNull().unique(),
+  /** bug | mejora | sugerencia | consulta */
+  tipo: text("tipo").notNull(),
+  modulo: text("modulo").notNull(),
+  /** urgente | normal | cuando_se_pueda */
+  prioridad: text("prioridad").notNull().default("normal"),
+  titulo: text("titulo").notNull(),
+  descripcion: text("descripcion").notNull().default(""),
+  /** nuevo | en_analisis | en_curso | resuelto | descartado */
+  estado: text("estado").notNull().default("nuevo"),
+  creadoPor: uuid("creado_por").references(() => perfiles.id, {
+    onDelete: "set null",
+  }),
+  resueltoEn: timestamp("resuelto_en", { withTimezone: true }),
+  /** "Qué cambió", el comentario que acompañó el pase a Resuelto. */
+  resueltoNota: text("resuelto_nota"),
+  /** Último comentario / cambio / adjunto: alimenta la campanita. */
+  ultimaActividadEn: timestamp("ultima_actividad_en", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+  ultimaActividadPor: uuid("ultima_actividad_por").references(
+    () => perfiles.id,
+    { onDelete: "set null" },
+  ),
+  ...timestamps,
+});
+
+/** Hilo del reporte. Si acompaña un cambio de estado o prioridad, guarda el
+ * antes/después: es el historial de estados. */
+export const sugerenciaComentarios = pgTable("sugerencia_comentarios", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  sugerenciaId: uuid("sugerencia_id")
+    .notNull()
+    .references(() => sugerencias.id, { onDelete: "cascade" }),
+  usuarioId: uuid("usuario_id").references(() => perfiles.id, {
+    onDelete: "set null",
+  }),
+  texto: text("texto").notNull(),
+  estadoAnterior: text("estado_anterior"),
+  estadoNuevo: text("estado_nuevo"),
+  prioridadAnterior: text("prioridad_anterior"),
+  prioridadNueva: text("prioridad_nueva"),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+}, (t) => [
+  index("sugerencia_comentarios_sugerencia_idx").on(t.sugerenciaId, t.createdAt),
+]);
+
+/** Archivos en el bucket privado `sugerencias`, bajo `{sugerenciaId}/…`. */
+export const sugerenciaArchivos = pgTable("sugerencia_archivos", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  sugerenciaId: uuid("sugerencia_id")
+    .notNull()
+    .references(() => sugerencias.id, { onDelete: "cascade" }),
+  nombre: text("nombre").notNull(),
+  /** Path dentro del bucket (no una URL: se firma al descargar). */
+  path: text("path").notNull().unique(),
+  tipoMime: text("tipo_mime"),
+  tamano: integer("tamano").notNull(),
+  subidoPor: uuid("subido_por").references(() => perfiles.id, {
+    onDelete: "set null",
+  }),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+}, (t) => [index("sugerencia_archivos_sugerencia_idx").on(t.sugerenciaId)]);
+
+/** Última vez que cada usuario abrió cada reporte (campanita). */
+export const sugerenciaLecturas = pgTable(
+  "sugerencia_lecturas",
+  {
+    sugerenciaId: uuid("sugerencia_id")
+      .notNull()
+      .references(() => sugerencias.id, { onDelete: "cascade" }),
+    usuarioId: uuid("usuario_id")
+      .notNull()
+      .references(() => perfiles.id, { onDelete: "cascade" }),
+    vistoEn: timestamp("visto_en", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.sugerenciaId, t.usuarioId] })],
+);

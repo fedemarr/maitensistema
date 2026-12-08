@@ -9,6 +9,7 @@ import {
   ClipboardListIcon,
   FactoryIcon,
   LandmarkIcon,
+  LifeBuoyIcon,
   LayoutDashboardIcon,
   PlugZapIcon,
   ShieldCheckIcon,
@@ -57,6 +58,16 @@ const NAV: { seccion: string; items: Item[] }[] = [
     items: [
       { href: "/reportes", label: "Reportes", icon: ChartColumnIcon },
       { href: "/finanzas", label: "Finanzas", icon: BookOpenIcon },
+    ],
+  },
+  {
+    seccion: "Sistema",
+    items: [
+      {
+        href: "/sugerencias",
+        label: "Reportes y sugerencias",
+        icon: LifeBuoyIcon,
+      },
     ],
   },
   {

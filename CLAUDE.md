@@ -31,7 +31,9 @@ string). Deploy: Vercel, auto-deploy en push a `main`.
 `stock` · `consignaciones` · `productos/[id]` · `insumos` (+`/compra`) ·
 `precios` · `clientes/[id]` · `proveedores/[id]` · `reportes` ·
 `finanzas` (+`/asientos`, `/plan-cuentas`, `/balance-general`, `/resultados`) ·
-`costos-fijos` · `seguridad` · `config/{rubros,usuarios}`.
+`costos-fijos` · `seguridad` · `config/{rubros,usuarios}` ·
+`sugerencias` (+`/[id]`; backlog del sistema, adenda v1.6 — no confundir con
+`reportes`, que es análisis).
 
 ## Convenciones
 

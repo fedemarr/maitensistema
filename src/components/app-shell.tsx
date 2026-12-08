@@ -13,6 +13,8 @@ import {
   SheetTitle,
   SheetTrigger,
 } from "@/components/ui/sheet";
+import { Campanita } from "@/features/sugerencias/_components/campanita";
+import { NuevaSugerenciaDialog } from "@/features/sugerencias/_components/nueva-sugerencia-dialog";
 import type { Rol } from "@/lib/auth";
 
 import { SideNav } from "./side-nav";
@@ -68,6 +70,8 @@ export function AppShell({
         </div>
 
         <div className="ml-auto flex items-center gap-2.5 text-sm">
+          <NuevaSugerenciaDialog />
+          <Campanita />
           <span
             className="hidden text-muted-foreground md:inline"
             title={email}
