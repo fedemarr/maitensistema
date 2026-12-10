@@ -14,13 +14,12 @@ if (!process.env.DATABASE_URL) {
 //    consultas concurrentes por conexión y el pooler transaccional de
 //    Supabase se cuelga con eso (páginas con Promise.all de 6+ queries).
 //  - `prepare: false` porque igual pasa por el pooler.
-//  - `max: 3` da lugar a unas pocas consultas en paralelo por invocación
-//    serverless sin saturar la cuota del pooler; `idle_timeout` corta las
-//    conexiones ociosas entre requests.
+//  - Una conexión por instancia y cierre rápido de conexiones ociosas:
+//    distintas funciones de Vercel comparten el límite del pooler (15).
 const client = postgres(process.env.DATABASE_URL, {
   prepare: false,
-  max: 3,
-  idle_timeout: 20,
+  max: 1,
+  idle_timeout: 2,
 });
 
 export const db = drizzle(client, { schema, casing: "snake_case" });
