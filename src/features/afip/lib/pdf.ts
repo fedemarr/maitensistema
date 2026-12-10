@@ -105,6 +105,10 @@ export async function pdfFactura(f: FacturaCompleta): Promise<Buffer> {
   );
 
   let y = 236;
+  if (f.clienteDomicilio) {
+    doc.text(`Domicilio: ${f.clienteDomicilio}`, 40, 230);
+    y += 14;
+  }
   if (f.asociado) {
     doc.font("Helvetica").fontSize(8).text(
       `Comprobante que corrige: ${f.asociado.tipoComprobante} ${String(f.asociado.puntoVenta).padStart(5, "0")}-${String(f.asociado.numero).padStart(8, "0")}`,

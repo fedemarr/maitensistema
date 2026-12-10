@@ -4,65 +4,102 @@ import { eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 
 import { db } from "@/db";
-import { clientes } from "@/db/schema";
+import { clienteAuditoria, clientes } from "@/db/schema";
+import { consultarPadron } from "@/features/afip/lib/padron";
 import { registrarAuditoria } from "@/lib/audit";
 import { requireRole } from "@/lib/auth";
-import { contarMovimientosDeCliente, nombreEnUso } from "./queries";
-import { clienteInput, type ClienteInput } from "./schema";
+
+import { clienteConDoc, getCliente } from "./queries";
+import { clienteInput, cuitValido, soloDigitos, type ClienteInput, type DatosPadron } from "./schema";
 
 export type ActionResult =
   | { ok: true; id: string }
-  | { ok: false; error: string };
+  | { ok: false; error: string; duplicado?: { id: string; nombre: string } };
 
-export async function guardarCliente(
-  input: ClienteInput,
-  id?: string,
-): Promise<ActionResult> {
+/** Campos que se comparan para el historial (§5.3). */
+const CAMPOS = [
+  "razonSocial",
+  "nombreFantasia",
+  "tipo",
+  "activo",
+  "docTipo",
+  "docNumero",
+  "condicionIva",
+  "domCalle",
+  "domLocalidad",
+  "domProvincia",
+  "domCp",
+  "contactoNombre",
+  "contactoRol",
+  "telefono",
+  "mailContacto",
+  "mailFacturacion",
+  "direccionEntrega",
+  "condicionPago",
+  "plazoDias",
+  "canal",
+  "sociaResponsable",
+  "notas",
+] as const;
+
+const aTexto = (v: unknown) => (v === null || v === undefined || v === "" ? null : String(v));
+
+export async function guardarCliente(input: ClienteInput, id?: string): Promise<ActionResult> {
   const user = await requireRole(["admin", "ventas"]);
 
   const parsed = clienteInput.safeParse(input);
   if (!parsed.success) {
-    return { ok: false, error: parsed.error.issues[0]?.message ?? "Datos inválidos." };
+    return { ok: false, error: parsed.error.issues.map((i) => i.message).join(" ") };
   }
-  const data = parsed.data;
+  const { padronConsultado, ...data } = parsed.data;
 
-  if (await nombreEnUso(data.nombre, id)) {
-    return { ok: false, error: `Ya existe un cliente con el nombre "${data.nombre}".` };
+  const anterior = id ? await getCliente(id) : undefined;
+  if (id && !anterior) return { ok: false, error: "El cliente no existe." };
+
+  if (data.docNumero) {
+    const dup = await clienteConDoc(data.docTipo, data.docNumero, id);
+    if (dup) {
+      return {
+        ok: false,
+        error: `Ya existe un cliente con ese ${data.docTipo === "cuit" ? "CUIT" : "DNI"}: ${dup.nombre}. Abrilo en vez de crear uno nuevo.`,
+        duplicado: dup,
+      };
+    }
   }
+
+  const ahora = new Date();
+  const valores = {
+    ...data,
+    modificadoPor: user.id,
+    ...(padronConsultado ? { padronConsultadoEl: ahora } : {}),
+  };
 
   const clienteId = await db.transaction(async (tx) => {
-    let cid = id;
-
-    if (cid) {
-      await tx
-        .update(clientes)
-        .set({
-          nombre: data.nombre,
-          tipo: data.tipo,
-          email: data.email,
-          telefono: data.telefono,
-          cuit: data.cuit,
-          condicionIva: data.condicionIva,
-          notas: data.notas,
-        })
-        .where(eq(clientes.id, cid));
-    } else {
-      const [row] = await tx
-        .insert(clientes)
-        .values({
-          nombre: data.nombre,
-          tipo: data.tipo,
-          email: data.email,
-          telefono: data.telefono,
-          cuit: data.cuit,
-          condicionIva: data.condicionIva,
-          notas: data.notas,
-        })
-        .returning({ id: clientes.id });
-      cid = row.id;
+    if (id && anterior) {
+      await tx.update(clientes).set(valores).where(eq(clientes.id, id));
+      const cambios = CAMPOS.filter((k) => aTexto(anterior[k]) !== aTexto(data[k])).map((k) => ({
+        clienteId: id,
+        usuarioId: user.id,
+        campo: k,
+        valorAnterior: aTexto(anterior[k]),
+        valorNuevo: aTexto(data[k]),
+        createdAt: ahora,
+      }));
+      if (cambios.length) await tx.insert(clienteAuditoria).values(cambios);
+      return id;
     }
-
-    return cid;
+    const [row] = await tx
+      .insert(clientes)
+      .values({ ...valores, creadoPor: user.id })
+      .returning({ id: clientes.id });
+    await tx.insert(clienteAuditoria).values({
+      clienteId: row.id,
+      usuarioId: user.id,
+      campo: "alta",
+      valorNuevo: data.razonSocial,
+      createdAt: ahora,
+    });
+    return row.id;
   });
 
   await registrarAuditoria({
@@ -70,7 +107,7 @@ export async function guardarCliente(
     accion: id ? "editar" : "crear",
     entidad: "cliente",
     entidadId: clienteId,
-    datos: { nombre: data.nombre, tipo: data.tipo },
+    datos: { razonSocial: data.razonSocial, docTipo: data.docTipo },
   });
 
   revalidatePath("/clientes");
@@ -78,12 +115,23 @@ export async function guardarCliente(
   return { ok: true, id: clienteId };
 }
 
-export async function toggleClienteActivo(
-  id: string,
-  activo: boolean,
-): Promise<ActionResult> {
+/** Desactivar / reactivar (D-31: nunca se borra). El aviso de saldo lo da la pantalla. */
+export async function toggleClienteActivo(id: string, activo: boolean): Promise<ActionResult> {
   const user = await requireRole(["admin", "ventas"]);
-  await db.update(clientes).set({ activo }).where(eq(clientes.id, id));
+  const anterior = await getCliente(id);
+  if (!anterior) return { ok: false, error: "El cliente no existe." };
+  if (anterior.activo === activo) return { ok: true, id };
+
+  await db.transaction(async (tx) => {
+    await tx.update(clientes).set({ activo, modificadoPor: user.id }).where(eq(clientes.id, id));
+    await tx.insert(clienteAuditoria).values({
+      clienteId: id,
+      usuarioId: user.id,
+      campo: "activo",
+      valorAnterior: String(anterior.activo),
+      valorNuevo: String(activo),
+    });
+  });
   await registrarAuditoria({
     actorId: user.id,
     accion: "editar",
@@ -96,27 +144,27 @@ export async function toggleClienteActivo(
   return { ok: true, id };
 }
 
-export async function eliminarCliente(id: string): Promise<ActionResult> {
-  const user = await requireRole(["admin"]);
+/** "Traer del padrón de ARCA" (§2.6). Solo lee: el formulario decide qué guardar. */
+export async function traerDelPadron(
+  cuit: string,
+): Promise<{ ok: true; datos: DatosPadron } | { ok: false; error: string }> {
+  const user = await requireRole(["admin", "ventas"]);
+  const d = soloDigitos(cuit);
+  if (!cuitValido(d)) return { ok: false, error: "El CUIT no es válido." };
 
-  const movimientos = await contarMovimientosDeCliente(id);
-  if (movimientos > 0) {
-    return {
-      ok: false,
-      error:
-        "El cliente tiene movimientos registrados. Marcá el cliente como inactivo en lugar de eliminarlo.",
-    };
-  }
-
-  await db.delete(clientes).where(eq(clientes.id, id));
-
+  const res = await consultarPadron(d);
   await registrarAuditoria({
     actorId: user.id,
-    accion: "borrar",
-    entidad: "cliente",
-    entidadId: id,
+    accion: "editar",
+    entidad: "padron_arca",
+    datos: { cuit: d, ok: res.ok, ...(res.ok ? {} : { error: res.error.slice(0, 300) }) },
   });
-
-  revalidatePath("/clientes");
-  return { ok: true, id };
+  if (!res.ok) {
+    console.error("Padrón ARCA:", res.error);
+    return {
+      ok: false,
+      error: "ARCA no devolvió datos para ese CUIT (o el servicio no respondió). Cargalo a mano; podés reintentar después.",
+    };
+  }
+  return res;
 }

@@ -154,12 +154,12 @@ async function main() {
   const hayClientes = await db.query.clientes.findFirst();
   if (!hayClientes) {
     await db.insert(clientes).values([
-      { nombre: "Consumidor final (Tienda Nube)", tipo: "particular", notas: "Cliente genérico para ventas online sin identificar" },
-      { nombre: "Veterinaria Los Pinos", tipo: "veterinaria", notas: "Trabaja en consignación." },
-      { nombre: "Pet Shop Indicom", tipo: "pet_shop", notas: "Compra mayorista con 40% de descuento." },
-      { nombre: "Distribuidora Zona Sur", tipo: "distribuidor" },
-      { nombre: "Marca aliada (co-branding)", tipo: "marca_aliada" },
-      { nombre: "Influencer / prensa", tipo: "prensa_influencer" },
+      { razonSocial: "Consumidor final (Tienda Nube)", tipo: "particular", notas: "Cliente genérico para ventas online sin identificar" },
+      { razonSocial: "Veterinaria Los Pinos", tipo: "veterinaria", notas: "Trabaja en consignación." },
+      { razonSocial: "Pet Shop Indicom", tipo: "pet_shop", notas: "Compra mayorista con 40% de descuento." },
+      { razonSocial: "Distribuidora Zona Sur", tipo: "distribuidor" },
+      { razonSocial: "Marca aliada (co-branding)", tipo: "marca_aliada" },
+      { razonSocial: "Influencer / prensa", tipo: "prensa_influencer" },
     ]);
   }
 

@@ -10,10 +10,15 @@ import {
   movimientos,
   productos,
 } from "@/db/schema";
-import type { CondicionIva } from "@/features/clientes/schema";
+import { domicilioFiscal, type CondicionIva } from "@/features/clientes/schema";
 import { round2 } from "@/lib/stock";
 
 const IVA = 1.21;
+
+/** Mail al que va la factura: el de facturación o, si no hay, el de contacto (§2.3). */
+function mailFactura(c: { mailFacturacion: string | null; mailContacto: string | null }) {
+  return c.mailFacturacion?.trim() || c.mailContacto?.trim() || null;
+}
 const TIPOS_ORIGINALES = ["A", "B"] as const;
 
 export type MovimientoParaFacturar = {
@@ -24,6 +29,7 @@ export type MovimientoParaFacturar = {
   clienteNombre: string | null;
   clienteCuit: string | null;
   clienteEmail: string | null;
+  clienteDomicilio: string | null;
   clienteCondicionIva: CondicionIva | null;
   importeNeto: number;
   importeIva: number;
@@ -66,9 +72,11 @@ export async function movimientoParaFacturar(
     fecha: mov.fecha,
     tipo: mov.tipo,
     clienteId: mov.clienteId,
-    clienteNombre: cliente?.nombre ?? null,
-    clienteCuit: cliente?.cuit ?? null,
-    clienteEmail: cliente?.email ?? null,
+    // En la factura va la razón social (D-26), no el nombre de fantasía.
+    clienteNombre: cliente?.razonSocial ?? null,
+    clienteCuit: cliente && cliente.docTipo !== "sin_doc" ? cliente.docNumero : null,
+    clienteEmail: cliente ? mailFactura(cliente) : null,
+    clienteDomicilio: cliente ? domicilioFiscal(cliente) || null : null,
     clienteCondicionIva: (cliente?.condicionIva as CondicionIva) ?? null,
     importeNeto,
     importeIva,
@@ -140,6 +148,7 @@ export type FacturaCompleta = {
   fecha: string;
   clienteNombre: string | null;
   clienteEmail: string | null;
+  clienteDomicilio: string | null;
   clienteCondicionIva: CondicionIva | null;
   motivo: string | null;
   /** Si es una NC, el comprobante que corrige. */
@@ -198,8 +207,11 @@ export async function facturaCompleta(
     importeIva: Number(f.importeIva),
     importeTotal: Number(f.importeTotal),
     fecha: f.createdAt.toISOString().slice(0, 10),
-    clienteNombre: (snapshot?.nombre as string | undefined) ?? cliente?.nombre ?? null,
-    clienteEmail: cliente?.email ?? null,
+    clienteNombre: (snapshot?.nombre as string | undefined) ?? cliente?.razonSocial ?? null,
+    clienteEmail: cliente ? mailFactura(cliente) : null,
+    clienteDomicilio:
+      (snapshot?.domicilio as string | undefined) ??
+      (cliente ? domicilioFiscal(cliente) || null : null),
     clienteCondicionIva:
       (snapshot?.condicionIva as CondicionIva | undefined) ??
       (cliente?.condicionIva as CondicionIva) ??

@@ -33,7 +33,7 @@ import { IVA, TIPOS_CLIENTE_MAYORISTA } from "@/features/precios/schema";
 import { fmtMoney } from "@/lib/format";
 
 type Prod = { id: string; nombre: string; ppp: string };
-type Cli = { id: string; nombre: string; tipo: string };
+type Cli = { id: string; nombre: string; tipo: string; condicionPago?: string };
 type Lote = { id: string; nombre: string };
 
 const NUEVO_CLI = "__new__";
@@ -270,6 +270,15 @@ export function MovimientoForm({
           </div>
         ) : null}
       </div>
+
+      {regla.pideMedioPago &&
+      medioPago === "credito" &&
+      clientes.find((c) => c.id === clienteId)?.condicionPago === "contado" ? (
+        <p className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+          Este cliente es <b>de contado</b> y estás cargando una venta a crédito.
+          Podés seguir; queda en su cuenta corriente.
+        </p>
+      ) : null}
 
       {regla.tercero !== "ninguno" ? (
         <div className="grid gap-3 sm:grid-cols-3">

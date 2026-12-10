@@ -15,6 +15,8 @@ import {
   stockLotes,
   auditoria,
 } from "@/db/schema";
+import { nombreClienteSql } from "@/features/clientes/queries";
+import { nombreCliente } from "@/features/clientes/schema";
 import type { TipoManual } from "./schema";
 
 const TIPOS_ORIGINALES = ["A", "B"] as const;
@@ -71,7 +73,7 @@ export async function listMovimientos(
       tipo: movimientos.tipo,
       estado: movimientos.estado,
       producto: productos.nombre,
-      cliente: clientes.nombre,
+      cliente: nombreClienteSql,
       clienteId: movimientos.clienteId,
       medioPago: movimientos.medioPago,
       cantidad: movimientoItems.cantidad,
@@ -256,7 +258,7 @@ export async function movimientoDetalle(id: string): Promise<MovimientoDetalle |
     estado: mov.estado,
     origen: mov.origen,
     clienteId: mov.clienteId,
-    clienteNombre: cliente?.nombre ?? null,
+    clienteNombre: cliente ? nombreCliente(cliente) : null,
     clienteSnapshot: mov.clienteSnapshot ? safeParse(mov.clienteSnapshot) : null,
     medioPago: mov.medioPago,
     observaciones: mov.observaciones,
@@ -341,10 +343,15 @@ export async function listProductosVenta() {
 
 export async function listClientesActivos() {
   return db
-    .select({ id: clientes.id, nombre: clientes.nombre, tipo: clientes.tipo })
+    .select({
+      id: clientes.id,
+      nombre: nombreClienteSql,
+      tipo: clientes.tipo,
+      condicionPago: clientes.condicionPago,
+    })
     .from(clientes)
     .where(eq(clientes.activo, true))
-    .orderBy(asc(clientes.nombre));
+    .orderBy(asc(nombreClienteSql));
 }
 
 /** Consignaciones abiertas de un cliente para un producto (para venta/devolución). */

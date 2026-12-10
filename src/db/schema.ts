@@ -10,6 +10,7 @@ import {
   pgEnum,
   pgTable,
   primaryKey,
+  uniqueIndex,
   text,
   timestamp,
   uuid,
@@ -169,20 +170,82 @@ export const proveedores = pgTable("proveedores", {
   ...timestamps,
 });
 
-export const clientes = pgTable("clientes", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  nombre: text("nombre").notNull(),
-  tipo: tipoCliente("tipo").notNull().default("particular"),
-  email: text("email"),
-  telefono: text("telefono"),
-  cuit: text("cuit"),
-  condicionIva: condicionIvaCliente("condicion_iva")
-    .notNull()
-    .default("consumidor_final"),
-  notas: text("notas"),
-  activo: boolean("activo").notNull().default(true),
-  ...timestamps,
-});
+/**
+ * Cliente (adenda v1.4): dato maestro con tres caras — fiscal (lo que va en
+ * la factura), comercial y de contacto. En pantalla se muestra
+ * `nombre_fantasia ?? razon_social` (D-26). Nunca se borra: se desactiva
+ * (D-31). Cada alta/edición deja su rastro campo por campo en
+ * `cliente_auditoria`.
+ */
+export const clientes = pgTable(
+  "clientes",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    /** Lo que va en la factura. Particular: nombre y apellido. */
+    razonSocial: text("razon_social").notNull(),
+    nombreFantasia: text("nombre_fantasia"),
+    tipo: tipoCliente("tipo").notNull().default("particular"),
+    /** "cuit" | "dni" | "sin_doc" */
+    docTipo: text("doc_tipo").notNull().default("sin_doc"),
+    /** Solo dígitos. Nulo con "sin_doc". */
+    docNumero: text("doc_numero"),
+    condicionIva: condicionIvaCliente("condicion_iva")
+      .notNull()
+      .default("consumidor_final"),
+    domCalle: text("dom_calle"),
+    domLocalidad: text("dom_localidad"),
+    domProvincia: text("dom_provincia"),
+    domCp: text("dom_cp"),
+    contactoNombre: text("contacto_nombre"),
+    contactoRol: text("contacto_rol"),
+    telefono: text("telefono"),
+    mailContacto: text("mail_contacto"),
+    /** Si está vacío, la factura va al de contacto. */
+    mailFacturacion: text("mail_facturacion"),
+    direccionEntrega: text("direccion_entrega"),
+    /** "contado" | "cta_cte" — informativo, avisa y no bloquea (D-28). */
+    condicionPago: text("condicion_pago").notNull().default("contado"),
+    plazoDias: integer("plazo_dias"),
+    canal: text("canal"),
+    sociaResponsable: text("socia_responsable"),
+    notas: text("notas"),
+    padronConsultadoEl: timestamp("padron_consultado_el", { withTimezone: true }),
+    activo: boolean("activo").notNull().default(true),
+    creadoPor: uuid("creado_por").references(() => perfiles.id, {
+      onDelete: "set null",
+    }),
+    modificadoPor: uuid("modificado_por").references(() => perfiles.id, {
+      onDelete: "set null",
+    }),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex("clientes_doc_unico")
+      .on(t.docTipo, t.docNumero)
+      .where(sql`${t.docTipo} <> 'sin_doc'`),
+  ],
+);
+
+/** Historial de cambios de un cliente, campo por campo (adenda v1.4 §5.3). */
+export const clienteAuditoria = pgTable(
+  "cliente_auditoria",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    clienteId: uuid("cliente_id")
+      .notNull()
+      .references(() => clientes.id, { onDelete: "cascade" }),
+    usuarioId: uuid("usuario_id").references(() => perfiles.id, {
+      onDelete: "set null",
+    }),
+    campo: text("campo").notNull(),
+    valorAnterior: text("valor_anterior"),
+    valorNuevo: text("valor_nuevo"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [index("cliente_auditoria_cliente_idx").on(t.clienteId, t.createdAt)],
+);
 
 /* ── Productos e insumos ───────────────────────────────────── */
 

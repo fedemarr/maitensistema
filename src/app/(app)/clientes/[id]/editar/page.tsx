@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 
 import { getCliente } from "@/features/clientes/queries";
+import { nombreCliente } from "@/features/clientes/schema";
 import { puedeEscribir, requireUser } from "@/lib/auth";
 
 import { ClienteForm } from "../../_components/cliente-form";
@@ -21,15 +22,12 @@ export default async function EditarClientePage({
   if (!cliente) notFound();
 
   return (
-    <div className="mx-auto max-w-3xl space-y-4">
+    <div className="mx-auto max-w-4xl space-y-4">
       <div>
-        <Link
-          href={`/clientes/${id}`}
-          className="text-sm text-muted-foreground hover:underline"
-        >
-          ← {cliente.nombre}
+        <Link href={`/clientes/${id}`} className="text-sm text-muted-foreground hover:underline">
+          ← {nombreCliente(cliente)}
         </Link>
-        <h1 className="text-2xl font-semibold">Editar cliente</h1>
+        <h1 className="text-2xl font-semibold">Editar cliente · {nombreCliente(cliente)}</h1>
       </div>
       <ClienteForm cliente={cliente} />
     </div>

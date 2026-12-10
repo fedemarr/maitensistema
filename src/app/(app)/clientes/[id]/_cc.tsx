@@ -41,20 +41,29 @@ import type { CcMovimientoRow } from "@/features/cc/queries";
 import { MEDIOS_PAGO_CC, ORIGEN_CC_LABEL } from "@/features/cc/schema";
 import { MEDIO_PAGO_LABEL } from "@/features/movimientos/schema";
 import { fmtDate, fmtMoney } from "@/lib/format";
+import { cn } from "@/lib/utils";
 
 function hoy() {
   return new Date().toISOString().slice(0, 10);
 }
 
+type FilaCc = CcMovimientoRow & { vence: string | null; vencido: boolean };
+
 export function CcCliente({
   clienteId,
   saldo,
+  vencido,
+  condicionPago,
+  plazoDias,
   historial,
   editable,
 }: {
   clienteId: string;
   saldo: number;
-  historial: CcMovimientoRow[];
+  vencido: number;
+  condicionPago: string;
+  plazoDias: number | null;
+  historial: FilaCc[];
   editable: boolean;
 }) {
   const router = useRouter();
@@ -89,7 +98,13 @@ export function CcCliente({
   return (
     <Card>
       <CardHeader className="flex-row items-center justify-between space-y-0">
-        <CardTitle className="text-base">Cuenta corriente</CardTitle>
+        <div>
+          <CardTitle className="text-base">Cuenta corriente</CardTitle>
+          <p className="text-xs text-muted-foreground">
+            importes con IVA (lo que el cliente paga) · los KPIs de ingresos son netos: la
+            diferencia es el IVA
+          </p>
+        </div>
         {editable ? (
           <Button size="sm" onClick={() => setOpen(true)}>
             Registrar cobro
@@ -102,12 +117,23 @@ export function CcCliente({
             {fmtMoney(Math.abs(saldo))}
           </span>
           {saldo > 0 ? (
-            <Badge variant="destructive">Nos debe</Badge>
+            vencido > 0 ? (
+              <Badge variant="destructive">Vencido {fmtMoney(vencido)}</Badge>
+            ) : (
+              <Badge variant="secondary" className="bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200">
+                Nos debe · dentro del plazo
+              </Badge>
+            )
           ) : saldo < 0 ? (
             <Badge variant="secondary">A favor del cliente</Badge>
           ) : (
-            <Badge variant="outline">Sin saldo</Badge>
+            <Badge variant="outline">Al día</Badge>
           )}
+          {condicionPago !== "cta_cte" && saldo > 0 ? (
+            <span className="text-xs font-medium text-amber-700 dark:text-amber-400">
+              ⚠ Cliente de contado con saldo: revisar
+            </span>
+          ) : null}
         </div>
 
         {historial.length ? (
@@ -118,6 +144,7 @@ export function CcCliente({
                   <TableHead>Fecha</TableHead>
                   <TableHead>Concepto</TableHead>
                   <TableHead>Origen</TableHead>
+                  <TableHead>Vence</TableHead>
                   <TableHead className="text-right">Debe</TableHead>
                   <TableHead className="text-right">Haber</TableHead>
                 </TableRow>
@@ -134,6 +161,9 @@ export function CcCliente({
                         {ORIGEN_CC_LABEL[h.origen]}
                       </Badge>
                     </TableCell>
+                    <TableCell className={cn("whitespace-nowrap", h.vencido && "font-medium text-destructive")}>
+                      {Number(h.debe) && h.vence ? fmtDate(h.vence) : "—"}
+                    </TableCell>
                     <TableCell className="text-right tabular-nums">
                       {Number(h.debe) ? fmtMoney(h.debe) : "—"}
                     </TableCell>
@@ -144,6 +174,12 @@ export function CcCliente({
                 ))}
               </TableBody>
             </Table>
+            <p className="border-t px-3 py-2 text-xs text-muted-foreground">
+              &quot;Vence&quot; = fecha de la venta + plazo de la condición de pago (
+              {condicionPago === "cta_cte" ? `${plazoDias ?? 0} días` : "contado: vence en el día"}).
+              Una venta a crédito a un cliente de contado igual se registra: el sistema avisa, no
+              bloquea.
+            </p>
           </div>
         ) : (
           <p className="text-sm text-muted-foreground">

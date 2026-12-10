@@ -139,9 +139,11 @@ export async function crearMovimientoComo(
       const [c] = await tx
         .insert(clientes)
         .values({
-          nombre: data.nuevoCliente.nombre,
+          razonSocial: data.nuevoCliente.nombre,
           tipo: data.nuevoCliente.tipo,
-          notas: "Alta rápida desde Movimientos",
+          notas: "Alta rápida desde Movimientos: completar los datos fiscales.",
+          creadoPor: actorId,
+          modificadoPor: actorId,
         })
         .returning({ id: clientes.id });
       clienteId = c.id;

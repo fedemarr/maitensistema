@@ -1,13 +1,14 @@
 import "server-only";
 
 import { db } from "@/db";
+import { nombreCliente } from "@/features/clientes/schema";
 
 import { estadoConsig, type ConsignacionRow } from "./schema";
 
 export async function listConsignaciones(): Promise<ConsignacionRow[]> {
   const rows = await db.query.consignaciones.findMany({
     with: {
-      cliente: { columns: { nombre: true } },
+      cliente: { columns: { razonSocial: true, nombreFantasia: true } },
       producto: { columns: { nombre: true, ppp: true } },
       lote: { columns: { nombre: true } },
     },
@@ -19,7 +20,7 @@ export async function listConsignaciones(): Promise<ConsignacionRow[]> {
     return {
       id: c.id,
       clienteId: c.clienteId,
-      cliente: c.cliente.nombre,
+      cliente: nombreCliente(c.cliente),
       productoId: c.productoId,
       producto: c.producto.nombre,
       lote: c.lote.nombre,

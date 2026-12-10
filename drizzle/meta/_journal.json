@@ -71,6 +71,13 @@
       "when": 1796738991569,
       "tag": "0009_sugerencias",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796868551060,
+      "tag": "0010_clientes_v1_4",
+      "breakpoints": true
     }
   ]
 }

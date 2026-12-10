@@ -68,7 +68,7 @@ declare
     'consignaciones', 'plan_cuentas', 'asientos', 'asiento_lineas',
     'costos_fijos', 'precios_venta', 'cc_movimientos',
     'sugerencias', 'sugerencia_comentarios', 'sugerencia_archivos',
-    'sugerencia_lecturas',
+    'sugerencia_lecturas', 'cliente_auditoria',
     'auditoria'
   ];
 begin

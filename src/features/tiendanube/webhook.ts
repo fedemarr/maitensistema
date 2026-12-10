@@ -218,7 +218,7 @@ async function clienteDelPedido(
   // DNI (7-8 dígitos) o CUIT (11); cualquier otra cosa se ignora.
   if (doc.length === 7 || doc.length === 8 || doc.length === 11) {
     const existente = await db.query.clientes.findFirst({
-      where: sql`regexp_replace(${clientes.cuit}, '\\D', '', 'g') = ${doc}`,
+      where: eq(clientes.docNumero, doc),
       columns: { id: true },
     });
     if (existente) return existente.id;
@@ -226,10 +226,12 @@ async function clienteDelPedido(
     const [nuevo] = await db
       .insert(clientes)
       .values({
-        nombre: nombre?.trim() || `Comprador Tienda Nube ${doc}`,
+        razonSocial: nombre?.trim() || `Comprador Tienda Nube ${doc}`,
         tipo: "particular",
-        email: email || null,
-        cuit: doc,
+        mailContacto: email || null,
+        docTipo: doc.length === 11 ? "cuit" : "dni",
+        docNumero: doc,
+        canal: "Tienda Nube",
         condicionIva: "consumidor_final",
         notas: "Alta automática desde Tienda Nube",
       })
@@ -238,7 +240,7 @@ async function clienteDelPedido(
   }
 
   const generico = await db.query.clientes.findFirst({
-    where: sql`lower(${clientes.nombre}) = lower(${CLIENTE_TN})`,
+    where: sql`lower(${clientes.razonSocial}) = lower(${CLIENTE_TN})`,
     columns: { id: true },
   });
   return generico?.id ?? "";

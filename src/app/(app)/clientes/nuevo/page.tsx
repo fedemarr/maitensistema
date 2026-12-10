@@ -12,7 +12,7 @@ export default async function NuevoClientePage() {
   if (!puedeEscribir(user.rol)) redirect("/clientes");
 
   return (
-    <div className="mx-auto max-w-3xl space-y-4">
+    <div className="mx-auto max-w-4xl space-y-4">
       <div>
         <Link
           href="/clientes"

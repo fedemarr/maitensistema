@@ -210,6 +210,7 @@ export async function facturarMovimientoComo(
     nombre: mov.clienteNombre,
     doc: c.docNro,
     condicionIva: mov.clienteCondicionIva,
+    domicilio: mov.clienteDomicilio,
   });
 
   const [row] = await db.transaction(async (tx) => {
