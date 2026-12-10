@@ -6,16 +6,27 @@ import { soapPost } from "./soap";
 import { obtenerTicketWsaa } from "./wsaa";
 
 const WSFE_URL =
-  process.env.AFIP_WSFE_URL ?? "https://servicios1.afip.gov.ar/wsfev1/service.asmx";
+  process.env.AFIP_WSFE_URL ??
+  "https://servicios1.afip.gov.ar/wsfev1/service.asmx";
 
 const parser = new XMLParser({ ignoreAttributes: false, removeNSPrefix: true });
 
 /** Códigos de comprobante WSFE que usa el sistema. */
-export const CBTE_TIPO = { facturaA: 1, facturaB: 6, ncA: 3, ncB: 8 } as const;
+export const CBTE_TIPO = {
+  facturaA: 1,
+  facturaB: 6,
+  ncA: 3,
+  ncB: 8,
+  ndA: 2,
+  ndB: 7,
+} as const;
 /** Alícuota de IVA general (Id AFIP 5 = 21%). */
 export const ALIC_IVA_21 = 5;
 
-async function callWsfe(method: string, innerXml: string): Promise<Record<string, unknown>> {
+async function callWsfe(
+  method: string,
+  innerXml: string,
+): Promise<Record<string, unknown>> {
   const envelope =
     `<?xml version="1.0" encoding="utf-8"?>` +
     `<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:ar="http://ar.gov.afip.dif.FEV1/">` +
@@ -29,10 +40,15 @@ async function callWsfe(method: string, innerXml: string): Promise<Record<string
   const outer = parser.parse(text);
   const body = outer?.Envelope?.Body;
   if (body?.Fault) {
-    throw new Error(`WSFE ${method}: ${body.Fault.faultstring ?? "fallo desconocido"}`);
+    throw new Error(
+      `WSFE ${method}: ${body.Fault.faultstring ?? "fallo desconocido"}`,
+    );
   }
   const resultado = body?.[`${method}Response`]?.[`${method}Result`];
-  if (!resultado) throw new Error(`WSFE ${method}: respuesta inesperada — ${text.slice(0, 400)}`);
+  if (!resultado)
+    throw new Error(
+      `WSFE ${method}: respuesta inesperada — ${text.slice(0, 400)}`,
+    );
   return resultado;
 }
 
@@ -146,7 +162,10 @@ export async function feCaeSolicitar(
   const observaciones = juntarObservaciones(r, detResp);
 
   if (cabResp?.Resultado !== "A" || detResp?.Resultado !== "A") {
-    return { ok: false, motivo: observaciones || "AFIP rechazó el comprobante." };
+    return {
+      ok: false,
+      motivo: observaciones || "AFIP rechazó el comprobante.",
+    };
   }
 
   return {
@@ -181,4 +200,30 @@ function extraerLista(campo: unknown, clave: string): string[] {
 function formatFecha(yyyymmdd: string): string {
   if (yyyymmdd.length !== 8) return yyyymmdd;
   return `${yyyymmdd.slice(0, 4)}-${yyyymmdd.slice(4, 6)}-${yyyymmdd.slice(6, 8)}`;
+}
+/** Recuperación de CAE ante una respuesta perdida; evita volver a emitir. */
+export async function feCompConsultar(
+  puntoVenta: number,
+  cbteTipo: number,
+  numero: number,
+): Promise<{
+  cae: string;
+  caeVencimiento: string;
+  docNro: string;
+  total: number;
+} | null> {
+  const { token, sign, cuit } = await obtenerTicketWsaa("wsfe");
+  const r = await callWsfe(
+    "FECompConsultar",
+    authXml(token, sign, cuit) +
+      `<ar:FeCompConsReq><ar:CbteTipo>${cbteTipo}</ar:CbteTipo><ar:CbteNro>${numero}</ar:CbteNro><ar:PtoVta>${puntoVenta}</ar:PtoVta></ar:FeCompConsReq>`,
+  );
+  const d = r.ResultGet as Record<string, unknown> | undefined;
+  if (!d) return null;
+  return {
+    cae: String(d.CodAutorizacion ?? ""),
+    caeVencimiento: formatFecha(String(d.FchVto ?? "")),
+    docNro: String(d.DocNro),
+    total: Number(d.ImpTotal),
+  };
 }

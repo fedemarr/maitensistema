@@ -11,7 +11,7 @@ import {
   productos,
   stockLotes,
 } from "@/db/schema";
-import { costosFijosDelMes, costosFijosPorMeses } from "@/features/costos-fijos/queries";
+import { costosFijosDelMes } from "@/features/costos-fijos/queries";
 
 export type MesEERR = {
   mes: string; // YYYY-MM
@@ -51,6 +51,9 @@ export type Reporte = {
   porProducto: FilaProducto[];
   porTipo: FilaTipo[];
   costosFijosPorCategoria: FilaCostoFijo[];
+  presupuesto: number;
+  sinRespaldoFiscal: number;
+  otrosIngresos: number;
 };
 
 function calcMes(
@@ -88,7 +91,9 @@ export async function getReporte(mes?: string): Promise<Reporte> {
     })
     .from(movimientoItems)
     .innerJoin(movimientos, eq(movimientoItems.movimientoId, movimientos.id))
-    .where(sql`${movimientos.tipo} in ('venta', 'venta_consignacion')`)
+    .where(
+      sql`${movimientos.tipo} in ('venta', 'venta_consignacion') and ${movimientos.estado}<>'anulado'`,
+    )
     .groupBy(mesExpr);
 
   // Co-branding y salidas no-venta por mes.
@@ -124,7 +129,27 @@ export async function getReporte(mes?: string): Promise<Reporte> {
     .from(bajasInsumo)
     .groupBy(sql`to_char(${bajasInsumo.fecha}, 'YYYY-MM')`);
 
+  const reales = await db.execute<{
+    mes: string;
+    gasto: string;
+    sin_respaldo: string;
+  }>(
+    sql`select periodo_devengado mes,coalesce(sum(c.neto),0)::text gasto,coalesce(sum(c.total) filter(where c.sin_respaldo_fiscal),0)::text sin_respaldo from comprobantes_proveedor c join rubros r on r.id=c.rubro_id where c.estado='confirmado' and r.tipo='GASTO' group by periodo_devengado`,
+  );
+  const extra = await db.execute<{ mes: string; ingreso: string }>(
+    sql`select to_char(coalesce(f.fecha_emision,f.created_at::date),'YYYY-MM') mes, sum(case when f.tipo_comprobante like 'NC%' then -f.importe_neto when f.tipo_comprobante like 'ND%' or f.movimiento_id is null then f.importe_neto else coalesce((select sum((i->>'cantidad')::numeric*(i->>'precioNeto')::numeric) from jsonb_array_elements(coalesce(f.items_json,'[]')::jsonb) i where i->>'productoId' is null),0) end)::text ingreso from facturas f where f.estado_emision='autorizada' group by mes`,
+  );
+  const gastosReales = await db.execute<{ mes: string; gasto: string }>(
+    sql`select coalesce(a.periodo_devengado,to_char(a.fecha,'YYYY-MM')) mes,sum(l.debe-l.haber)::text gasto from asientos a join asiento_lineas l on l.asiento_id=a.id join plan_cuentas p on p.id=l.cuenta_id where p.tipo='rneg' and p.codigo not in ('5.1.1','5.3.1','5.3.3') group by mes`,
+  );
+  const reversasCmv = await db.execute<{ mes: string; monto: string }>(
+    sql`select to_char(a.fecha,'YYYY-MM') mes,sum(l.haber-l.debe)::text monto from asientos a join asiento_lineas l on l.asiento_id=a.id join plan_cuentas p on p.id=l.cuenta_id where p.codigo='5.1.1' and (a.origen='nota_credito' or exists(select 1 from facturas f where f.asiento_id=a.id and f.tipo_comprobante like 'NC%')) group by mes`,
+  );
   const mesesSet = new Set<string>([
+    ...gastosReales.map((g) => g.mes),
+    ...reversasCmv.map((r) => r.mes),
+    ...reales.map((r) => r.mes),
+    ...extra.map((r) => r.mes),
     ...ventas.map((v) => v.mes),
     ...otros.map((o) => o.mes),
     ...desv.map((d) => d.mes).filter(Boolean),
@@ -139,7 +164,7 @@ export async function getReporte(mes?: string): Promise<Reporte> {
   const oMap = new Map(otros.map((o) => [o.mes, o]));
   const dMap = new Map(desv.map((d) => [d.mes, d]));
   const bMap = new Map(bajas.map((b) => [b.mes, b]));
-  const cfMap = await costosFijosPorMeses(mesesOrdenados);
+  const cfMap = new Map(gastosReales.map((r) => [r.mes, Number(r.gasto)]));
 
   const meses: MesEERR[] = mesesOrdenados.map((m) => {
     const v = vMap.get(m);
@@ -149,8 +174,12 @@ export async function getReporte(mes?: string): Promise<Reporte> {
     return calcMes({
       mes: m,
       unidades: Number(v?.unidades ?? 0),
-      ingresos: Number(v?.ingresos ?? 0),
-      cmv: Number(v?.cmv ?? 0),
+      ingresos:
+        Number(v?.ingresos ?? 0) +
+        Number(extra.find((e) => e.mes === m)?.ingreso ?? 0),
+      cmv:
+        Number(v?.cmv ?? 0) -
+        Number(reversasCmv.find((r) => r.mes === m)?.monto ?? 0),
       desvios: -(Number(d?.desvMp ?? 0) + Number(d?.desvFab ?? 0)),
       coBranding: Number(o?.cobrand ?? 0),
       salidasNoVenta: Number(o?.noVenta ?? 0),
@@ -243,6 +272,11 @@ export async function getReporte(mes?: string): Promise<Reporte> {
       unidades: Number(t.unidades),
       valorCosto: Number(t.valorCosto),
     })),
+    presupuesto: cfMes.total,
+    sinRespaldoFiscal: Number(
+      reales.find((r) => r.mes === mesActual)?.sin_respaldo ?? 0,
+    ),
+    otrosIngresos: Number(extra.find((r) => r.mes === mesActual)?.ingreso ?? 0),
     costosFijosPorCategoria: [...cfMes.porCategoria.entries()].map(
       ([categoria, monto]) => ({ categoria, monto }),
     ),

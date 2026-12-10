@@ -1,116 +1,90 @@
-"use client";
-
+﻿"use client";
 import Link from "next/link";
-import { useMemo, useState } from "react";
-
-import { Badge } from "@/components/ui/badge";
+import { useState } from "react";
 import { Input } from "@/components/ui/input";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
+import { Grid } from "@/components/gestion/primitives";
 import type { ProveedorListItem } from "@/features/proveedores/queries";
 import { fmtMoney } from "@/lib/format";
-
 export function ProveedoresList({
-  proveedores,
-  editable,
+  proveedores: p,
 }: {
   proveedores: ProveedorListItem[];
   editable: boolean;
 }) {
   const [q, setQ] = useState("");
-
-  const filtrados = useMemo(() => {
-    const t = q.trim().toLowerCase();
-    if (!t) return proveedores;
-    return proveedores.filter(
-      (p) =>
-        p.nombre.toLowerCase().includes(t) ||
-        (p.email ?? "").toLowerCase().includes(t) ||
-        (p.telefono ?? "").includes(t),
-    );
-  }, [q, proveedores]);
-
   return (
-    <div className="space-y-3">
+    <div className="space-y-4">
+      <p className="text-sm text-muted-foreground">
+        {p.filter((p) => p.activo).length} activos · Debemos{" "}
+        {fmtMoney(p.reduce((a, p) => a + p.saldoCc, 0))} · Vencido{" "}
+        {fmtMoney(p.reduce((a, p) => a + p.vencido, 0))}
+      </p>
       <Input
-        placeholder="Buscar por nombre, email o teléfono…"
+        className="max-w-md"
         value={q}
+        placeholder="Buscar proveedor, CUIT o alias…"
         onChange={(e) => setQ(e.target.value)}
-        className="max-w-sm"
       />
-
-      <div className="overflow-x-auto rounded-lg border">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Nombre</TableHead>
-              <TableHead>CUIT</TableHead>
-              <TableHead>Email</TableHead>
-              <TableHead>Teléfono</TableHead>
-              <TableHead className="text-right">Saldo cta. cte.</TableHead>
-              <TableHead>Estado</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {filtrados.length === 0 ? (
-              <TableRow>
-                <TableCell
-                  colSpan={6}
-                  className="py-8 text-center text-sm text-muted-foreground"
-                >
-                  {proveedores.length === 0
-                    ? "Todavía no hay proveedores."
-                    : "Sin resultados para la búsqueda."}
-                </TableCell>
-              </TableRow>
-            ) : (
-              filtrados.map((p) => (
-                <TableRow key={p.id}>
-                  <TableCell>
-                    <Link
-                      href={`/proveedores/${p.id}`}
-                      className="font-medium hover:underline"
-                    >
-                      {p.nombre}
-                    </Link>
-                  </TableCell>
-                  <TableCell className="text-xs">{p.cuit ?? "—"}</TableCell>
-                  <TableCell className="text-xs">{p.email ?? "—"}</TableCell>
-                  <TableCell className="text-xs">{p.telefono ?? "—"}</TableCell>
-                  <TableCell className="text-right tabular-nums">
-                    {p.saldoCc > 0 ? (
-                      <span className="text-destructive">
-                        {fmtMoney(p.saldoCc)}
-                      </span>
-                    ) : (
-                      "—"
-                    )}
-                  </TableCell>
-                  <TableCell>
-                    {p.activo ? (
-                      <Badge variant="secondary">Activo</Badge>
-                    ) : (
-                      <Badge variant="outline">Inactivo</Badge>
-                    )}
-                  </TableCell>
-                </TableRow>
-              ))
-            )}
-          </TableBody>
-        </Table>
-      </div>
-
-      {editable ? (
-        <p className="text-xs text-muted-foreground">
-          Tocá un proveedor para ver su ficha y editarlo.
-        </p>
-      ) : null}
+      <Grid
+        rows={p.filter((p) =>
+          [p.nombre, p.nombreFantasia, p.cuit, p.alias]
+            .join(" ")
+            .toLowerCase()
+            .includes(q.toLowerCase()),
+        )}
+        columns={[
+          {
+            title: "Proveedor",
+            value: (r) => r.nombre,
+            render: (r) => (
+              <Link
+                href={`/proveedores/${r.id}`}
+                className="font-medium hover:underline"
+              >
+                {r.nombreFantasia || r.nombre}
+                <small className="block text-muted-foreground">
+                  {r.nombreFantasia ? r.nombre + " · " : ""}
+                  {r.cuit}
+                </small>
+              </Link>
+            ),
+          },
+          { title: "Concepto", value: (r) => r.concepto ?? "Completar" },
+          {
+            title: "Cond. IVA",
+            value: (r) => r.condicionIva.replaceAll("_", " "),
+          },
+          {
+            title: "Contacto",
+            value: (r) =>
+              [r.contactoNombre, r.email, r.telefono]
+                .filter(Boolean)
+                .join(" · "),
+          },
+          { title: "Plazo", value: (r) => r.plazoDias },
+          {
+            title: "Comprado 12 m",
+            value: (r) => r.comprado,
+            render: (r) => fmtMoney(r.comprado),
+          },
+          {
+            title: "Le debemos",
+            value: (r) => r.saldoCc,
+            render: (r) => (
+              <span>
+                {fmtMoney(r.saldoCc)}
+                {r.vencido > 0 && (
+                  <small className="block text-destructive">
+                    Vencido {fmtMoney(r.vencido)}
+                  </small>
+                )}
+              </span>
+            ),
+          },
+          { title: "Próx. venc.", value: (r) => r.proximo ?? "—" },
+          { title: "Estado", value: (r) => (r.activo ? "Activo" : "Inactivo") },
+        ]}
+      />
     </div>
   );
 }

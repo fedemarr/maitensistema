@@ -1,4 +1,5 @@
 import { listCostosFijos } from "@/features/costos-fijos/queries";
+import { listRubros } from "@/features/rubros/queries";
 import { puedeEscribir, requireUser } from "@/lib/auth";
 
 import { CostosFijosManager } from "./_components/costos-fijos-manager";
@@ -15,14 +16,17 @@ export default async function CostosFijosPage() {
       <div>
         <h1 className="text-2xl font-semibold">Costos fijos</h1>
         <p className="text-sm text-muted-foreground">
-          Costos mensuales recurrentes (alquiler, sueldos, servicios…). Se
-          restan del resultado antes de costos fijos en Reportes para llegar
-          al EBIT. &ldquo;Nueva versión&rdquo; cuando cambia el monto; queda
-          el historial.
+          Presupuesto mensual por rubro para comparar con los gastos reales
+          cargados en Tesorería. &ldquo;Nueva versión&rdquo; cuando cambia el
+          monto; queda el historial.
         </p>
       </div>
 
-      <CostosFijosManager costos={costos} editable={editable} />
+      <CostosFijosManager
+        costos={costos}
+        editable={editable}
+        rubros={await listRubros(true)}
+      />
     </div>
   );
 }

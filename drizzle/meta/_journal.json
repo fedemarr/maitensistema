@@ -92,6 +92,13 @@
       "when": 1796874569053,
       "tag": "0012_precio_bruto",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1796900000000,
+      "tag": "0013_tesoreria_facturacion",
+      "breakpoints": true
     }
   ]
 }

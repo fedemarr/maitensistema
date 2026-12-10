@@ -1,121 +1,237 @@
-"use client";
-
+﻿"use client";
+import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
 import { toast } from "sonner";
-
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
-import { guardarProveedor } from "@/features/proveedores/actions";
+import { Campo, Elegir, Tarjeta } from "@/components/gestion/primitives";
+import {
+  guardarProveedor,
+  maestrosProveedor,
+} from "@/features/proveedores/actions";
+import { traerDelPadron } from "@/features/clientes/actions";
 import type { Proveedor } from "@/features/proveedores/queries";
-
-export function ProveedorForm({
-  proveedor,
-}: {
-  proveedor?: Proveedor;
-}) {
-  const router = useRouter();
-  const editing = Boolean(proveedor);
-
-  const [nombre, setNombre] = useState(proveedor?.nombre ?? "");
-  const [cuit, setCuit] = useState(proveedor?.cuit ?? "");
-  const [email, setEmail] = useState(proveedor?.email ?? "");
-  const [telefono, setTelefono] = useState(proveedor?.telefono ?? "");
-  const [notas, setNotas] = useState(proveedor?.notas ?? "");
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  async function onSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    setSaving(true);
-    setError(null);
-
-    const payload = {
-      nombre,
-      cuit: cuit || "",
-      email: email || "",
-      telefono: telefono || "",
-      notas: notas || "",
-    };
-
-    const res = await guardarProveedor(payload, proveedor?.id);
-    setSaving(false);
-
-    if (!res.ok) {
-      setError(res.error);
-      toast.error(res.error);
-      return;
-    }
-    toast.success(editing ? "Proveedor actualizado." : "Proveedor creado.");
-    router.push(`/proveedores/${res.id}`);
-    router.refresh();
-  }
-
-  return (
-    <form onSubmit={onSubmit} className="space-y-6">
-      <div className="grid gap-4 sm:grid-cols-2">
-        <div className="grid gap-2">
-          <Label htmlFor="nombre">Nombre *</Label>
-          <Input
-            id="nombre"
-            value={nombre}
-            onChange={(e) => setNombre(e.target.value)}
-            placeholder="Nombre del proveedor"
-            required
-          />
-        </div>
-        <div className="grid gap-2">
-          <Label htmlFor="cuit">CUIT</Label>
-          <Input
-            id="cuit"
-            value={cuit}
-            onChange={(e) => setCuit(e.target.value)}
-            placeholder="20-12345678-9"
-          />
-        </div>
-        <div className="grid gap-2">
-          <Label htmlFor="email">Email</Label>
-          <Input
-            id="email"
-            type="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            placeholder="proveedor@email.com"
-          />
-        </div>
-        <div className="grid gap-2">
-          <Label htmlFor="telefono">Teléfono</Label>
-          <Input
-            id="telefono"
-            value={telefono}
-            onChange={(e) => setTelefono(e.target.value)}
-            placeholder="11-1234-5678"
-          />
-        </div>
-      </div>
-
-      <div className="grid gap-2">
-        <Label htmlFor="notas">Notas</Label>
-        <Textarea
-          id="notas"
-          value={notas}
-          onChange={(e) => setNotas(e.target.value)}
-          placeholder="Notas sobre el proveedor..."
-          rows={3}
+import type { ProveedorInput } from "@/features/proveedores/schema";
+export function ProveedorForm({ proveedor: p }: { proveedor?: Proveedor }) {
+  const router = useRouter(),
+    [pending, start] = useTransition(),
+    [maestros, setMaestros] = useState<Awaited<
+      ReturnType<typeof maestrosProveedor>
+    > | null>(null);
+  const [f, setF] = useState<ProveedorInput>({
+    nombre: p?.nombre ?? "",
+    nombreFantasia: p?.nombreFantasia ?? "",
+    cuit: p?.cuit ?? "",
+    condicionIva:
+      (p?.condicionIva as ProveedorInput["condicionIva"]) ??
+      "responsable_inscripto",
+    domicilio: p?.domicilio ?? "",
+    contactoNombre: p?.contactoNombre ?? "",
+    contactoRol: p?.contactoRol ?? "",
+    email: p?.email ?? "",
+    mailPago: p?.mailPago ?? "",
+    telefono: p?.telefono ?? "",
+    rubroHabitualId: p?.rubroHabitualId ?? "",
+    plazoDias: p?.plazoDias ?? 0,
+    formaPago: (p?.formaPago as ProveedorInput["formaPago"]) ?? "transferencia",
+    socia: p?.socia ?? "",
+    cbu: p?.cbu ?? "",
+    alias: p?.alias ?? "",
+    banco: p?.banco ?? "",
+    titular: p?.titular ?? "",
+    notas: p?.notas ?? "",
+  });
+  useEffect(() => {
+    maestrosProveedor()
+      .then(setMaestros)
+      .catch(() => toast.error("No se pudieron cargar los rubros."));
+  }, []);
+  const fields = (items: [keyof ProveedorInput, string][]) =>
+    items.map(([k, l]) => (
+      <Campo key={k} label={l}>
+        <Input
+          value={String(f[k] ?? "")}
+          onChange={(e) => setF({ ...f, [k]: e.target.value })}
+          required={k === "nombre" || k === "cuit"}
         />
-      </div>
-
-      {error ? <p className="text-sm text-destructive">{error}</p> : null}
-
+      </Campo>
+    ));
+  return (
+    <form
+      className="space-y-5"
+      onSubmit={(e) => {
+        e.preventDefault();
+        start(async () => {
+          const r = await guardarProveedor(f, p?.id);
+          if (!r.ok) {
+            toast.error(r.error);
+            return;
+          }
+          toast.success("Proveedor guardado.");
+          router.push(`/proveedores/${r.id}`);
+          router.refresh();
+        });
+      }}
+    >
+      <Tarjeta>
+        <h2 className="mb-4 font-semibold">Identificación</h2>
+        <div className="grid gap-4 sm:grid-cols-2">
+          {fields([
+            ["nombre", "Razón social *"],
+            ["nombreFantasia", "Nombre de fantasía"],
+          ])}
+        </div>
+      </Tarjeta>
+      <Tarjeta>
+        <h2 className="mb-4 font-semibold">Datos fiscales</h2>
+        <div className="grid gap-4 sm:grid-cols-2">
+          {fields([["cuit", "CUIT *"]])}
+          <div className="self-end">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={pending}
+              onClick={() =>
+                start(async () => {
+                  const r = await traerDelPadron(f.cuit);
+                  if (!r.ok) {
+                    toast.error(r.error);
+                    return;
+                  }
+                  setF({
+                    ...f,
+                    nombre: r.datos.razonSocial,
+                    condicionIva: [
+                      "responsable_inscripto",
+                      "monotributo",
+                      "exento",
+                    ].includes(r.datos.condicionIva ?? "")
+                      ? (r.datos.condicionIva as ProveedorInput["condicionIva"])
+                      : f.condicionIva,
+                    domicilio: [
+                      r.datos.domCalle,
+                      r.datos.domLocalidad,
+                      r.datos.domProvincia,
+                      r.datos.domCp,
+                    ]
+                      .filter(Boolean)
+                      .join(", "),
+                  });
+                  toast.success("Datos traídos de ARCA.");
+                })
+              }
+            >
+              Traer del padrón de ARCA
+            </Button>
+          </div>
+          <Campo label="Condición frente al IVA">
+            <Elegir
+              value={f.condicionIva}
+              onChange={(e) =>
+                setF({
+                  ...f,
+                  condicionIva: e.target
+                    .value as ProveedorInput["condicionIva"],
+                })
+              }
+            >
+              <option value="responsable_inscripto">
+                Responsable inscripto → Factura A
+              </option>
+              <option value="monotributo">Monotributista → Factura C</option>
+              <option value="exento">Exento</option>
+            </Elegir>
+          </Campo>
+          {fields([["domicilio", "Domicilio fiscal"]])}
+        </div>
+      </Tarjeta>
+      <Tarjeta>
+        <h2 className="mb-4 font-semibold">Contacto</h2>
+        <div className="grid gap-4 sm:grid-cols-2">
+          {fields([
+            ["contactoNombre", "Persona de contacto"],
+            ["contactoRol", "Rol"],
+            ["telefono", "Teléfono / WhatsApp"],
+            ["email", "Mail de contacto"],
+            [
+              "mailPago",
+              "Mail para orden de pago (usa contacto si está vacío)",
+            ],
+          ])}
+        </div>
+      </Tarjeta>
+      <Tarjeta>
+        <h2 className="mb-4 font-semibold">
+          Condición comercial y datos para pagar
+        </h2>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Campo label="Concepto habitual">
+            <Elegir
+              value={f.rubroHabitualId ?? ""}
+              onChange={(e) => setF({ ...f, rubroHabitualId: e.target.value })}
+            >
+              <option value="">Elegir concepto…</option>
+              {maestros?.rubros
+                .filter((r) => r.activo)
+                .map((r) => (
+                  <option value={r.id} key={r.id}>
+                    {r.nombre} ·{" "}
+                    {
+                      maestros.plan.find((c) => c.id === r.cuentaContableId)
+                        ?.codigo
+                    }
+                  </option>
+                ))}
+            </Elegir>
+          </Campo>
+          <Campo label="Plazo de pago (días, 0 = contado)">
+            <Input
+              inputMode="numeric"
+              value={f.plazoDias}
+              onChange={(e) =>
+                setF({ ...f, plazoDias: Number(e.target.value) })
+              }
+            />
+          </Campo>
+          <Campo label="Forma de pago habitual">
+            <Elegir
+              value={f.formaPago}
+              onChange={(e) =>
+                setF({
+                  ...f,
+                  formaPago: e.target.value as ProveedorInput["formaPago"],
+                })
+              }
+            >
+              <option value="transferencia">Transferencia</option>
+              <option value="efectivo">Efectivo</option>
+              <option value="mercado_pago">Mercado Pago</option>
+            </Elegir>
+          </Campo>
+          {fields([
+            ["socia", "Socia que lo gestiona"],
+            ["cbu", "CBU (22 dígitos)"],
+            ["alias", "Alias"],
+            ["banco", "Banco"],
+            ["titular", "Titular de la cuenta"],
+          ])}
+        </div>
+        {f.titular && f.titular.toLowerCase() !== f.nombre.toLowerCase() && (
+          <p className="mt-3 text-sm text-amber-700">
+            El titular difiere de la razón social. Verificar antes de
+            transferir.
+          </p>
+        )}
+      </Tarjeta>
+      <Campo label="Notas">
+        <Input
+          value={f.notas ?? ""}
+          onChange={(e) => setF({ ...f, notas: e.target.value })}
+        />
+      </Campo>
       <div className="flex gap-2">
-        <Button type="submit" disabled={saving}>
-          {saving
-            ? "Guardando…"
-            : editing
-              ? "Guardar cambios"
-              : "Crear proveedor"}
+        <Button type="submit" disabled={pending}>
+          {pending ? "Guardando…" : "Guardar proveedor"}
         </Button>
         <Button
           type="button"

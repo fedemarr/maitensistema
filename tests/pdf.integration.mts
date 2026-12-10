@@ -1,0 +1,5 @@
+﻿import assert from 'node:assert/strict';
+import {pdfFactura} from '../src/features/afip/lib/pdf';
+import {discriminaIva} from '../src/features/afip/importes';
+assert.equal(discriminaIva('NDA'),true);assert.equal(discriminaIva('NDB'),false);
+const pdf=await pdfFactura({id:'test',origen:'borrador',pdfPath:null,movimientoId:null,puntoVenta:3,tipoComprobante:'NDA',codigoComprobante:2,numero:1,cae:null,caeVencimiento:null,docTipo:80,docNro:'30718696905',importeNeto:600,importeIva:126,importeTotal:726,fecha:'2026-12-10',clienteNombre:'Prueba de impresión',clienteEmail:null,clienteDomicilio:'Domicilio de prueba',clienteCondicionIva:'responsable_inscripto',motivo:'Observaciones de prueba',asociado:null,items:Array.from({length:60},(_,i)=>({producto:`Concepto libre ${i+1} con una descripción para probar el salto de página`,sku:'',cantidad:1,precioNeto:10,precioBruto:12.1,ancla:'neto' as const})),condicionVenta:'Cuenta corriente'});assert.ok(pdf.subarray(0,8).toString().startsWith('%PDF'));const pages=(pdf.toString('latin1').match(/\/Type \/Page\b/g)??[]).length;assert.ok(pages>=2);console.log(`OK: IVA de ND A/B y PDF multipágina (${pages} páginas).`);

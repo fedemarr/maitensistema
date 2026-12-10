@@ -22,6 +22,7 @@ export const CATEGORIA_LABEL: Record<CategoriaCostoFijo, string> = {
 };
 
 export const costoFijoInput = z.object({
+  rubroId: z.uuid(),
   concepto: z.string().trim().min(1, "El concepto es obligatorio.").max(120),
   categoria: z.enum(CATEGORIAS_COSTO_FIJO),
   montoMensual: z.coerce.number().min(0, "No puede ser negativo."),

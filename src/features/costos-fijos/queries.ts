@@ -8,6 +8,7 @@ import type { CategoriaCostoFijo } from "./schema";
 
 export type CostoFijoRow = {
   id: string;
+  rubroId: string | null;
   concepto: string;
   categoria: CategoriaCostoFijo;
   montoMensual: string;
@@ -28,7 +29,10 @@ function vigenteEnMes(
   desde: string,
   hasta: string,
 ) {
-  return r.vigenteDesde <= hasta && (r.vigenteHasta == null || r.vigenteHasta >= desde);
+  return (
+    r.vigenteDesde <= hasta &&
+    (r.vigenteHasta == null || r.vigenteHasta >= desde)
+  );
 }
 
 function rangoMes(mes: string) {

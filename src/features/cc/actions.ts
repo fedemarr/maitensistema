@@ -4,10 +4,7 @@ import { revalidatePath } from "next/cache";
 
 import { db } from "@/db";
 import { ccMovimientos } from "@/db/schema";
-import {
-  generarAsientoCobro,
-  generarAsientoPago,
-} from "@/features/finanzas/lib/posting";
+
 import { registrarAuditoria } from "@/lib/audit";
 import { requireRole } from "@/lib/auth";
 import { round2 } from "@/lib/stock";
@@ -21,97 +18,85 @@ import {
 } from "./schema";
 
 export type ActionResult =
-  | { ok: true; id: string }
-  | { ok: false; error: string };
+  { ok: true; id: string } | { ok: false; error: string };
 
-export async function registrarCobro(input: CobroInput): Promise<ActionResult> {
-  const user = await requireRole(["admin", "ventas"]);
-
-  const parsed = cobroInput.safeParse(input);
-  if (!parsed.success) {
-    return {
-      ok: false,
-      error: parsed.error.issues[0]?.message ?? "Datos inválidos.",
-    };
-  }
-  const data = parsed.data;
-
-  const rowId = await db.transaction(async (tx) => {
-    const [row] = await tx
-      .insert(ccMovimientos)
-      .values({
-        entidadTipo: "cliente",
-        entidadId: data.clienteId,
-        fecha: data.fecha,
-        concepto: data.concepto ?? "Cobro",
-        debe: "0",
-        haber: String(round2(data.monto)),
-        origen: "cobro",
-        medioPago: data.medioPago,
-        creadoPor: user.id,
-      })
-      .returning({ id: ccMovimientos.id });
-    await generarAsientoCobro(tx, row.id, user.id);
-    return row.id;
+async function registrarCompatible(
+  tipo: "recibo" | "orden_pago",
+  terceroId: string,
+  fecha: string,
+  monto: number,
+  medio: string,
+  concepto: string | null | undefined,
+): Promise<ActionResult> {
+  const { cuentasTesoreria } = await import("@/db/schema"),
+    { pendientes } = await import("@/features/tesoreria/lib/ledger"),
+    { confirmarDocumento } = await import("@/features/tesoreria/actions");
+  const cuentas = await db.select().from(cuentasTesoreria),
+    cuenta = cuentas.find(
+      (c) =>
+        c.tipo ===
+        (medio === "efectivo"
+          ? "CAJA"
+          : medio === "mercado_pago"
+            ? "MP"
+            : "BANCO"),
+    );
+  if (!cuenta)
+    return { ok: false, error: "No se encontró la cuenta de tesorería." };
+  const p = await pendientes(),
+    lista = (tipo === "recibo" ? p.ventas : p.compras)
+      .filter((f) => f.terceroId === terceroId)
+      .sort((a, b) => a.vence.localeCompare(b.vence));
+  let resto = monto;
+  const imputaciones = lista
+    .map((f) => {
+      const importe = Math.min(resto, f.pendiente);
+      resto -= importe;
+      return {
+        id: f.id,
+        clase: f.clase as "factura" | "movimiento" | "proveedor",
+        importe,
+      };
+    })
+    .filter((i) => i.importe > 0);
+  return confirmarDocumento({
+    tipo,
+    terceroId,
+    fecha,
+    descripcion: concepto ?? "",
+    imputaciones,
+    medios: [{ cuentaId: cuenta.id, importe: monto }],
+    diferenciaTipo: "abierta",
+    comisionIva: false,
+    creditoUsado: 0,
+    confirmarSaldo: false,
   });
-
-  await registrarAuditoria({
-    actorId: user.id,
-    accion: "crear",
-    entidad: "cc_movimiento",
-    entidadId: rowId,
-    datos: { entidadTipo: "cliente", clienteId: data.clienteId, monto: data.monto },
-  });
-
-  revalidatePath(`/clientes/${data.clienteId}`);
-  revalidatePath("/clientes");
-  revalidatePath("/finanzas");
-  return { ok: true, id: rowId };
 }
-
+export async function registrarCobro(input: CobroInput): Promise<ActionResult> {
+  await requireRole(["admin", "ventas"]);
+  const p = cobroInput.safeParse(input);
+  if (!p.success) return { ok: false, error: p.error.issues[0].message };
+  return registrarCompatible(
+    "recibo",
+    p.data.clienteId,
+    p.data.fecha,
+    p.data.monto,
+    p.data.medioPago,
+    p.data.concepto,
+  );
+}
 export async function registrarPago(input: PagoInput): Promise<ActionResult> {
-  const user = await requireRole(["admin", "ventas"]);
-
-  const parsed = pagoInput.safeParse(input);
-  if (!parsed.success) {
-    return {
-      ok: false,
-      error: parsed.error.issues[0]?.message ?? "Datos inválidos.",
-    };
-  }
-  const data = parsed.data;
-
-  const rowId = await db.transaction(async (tx) => {
-    const [row] = await tx
-      .insert(ccMovimientos)
-      .values({
-        entidadTipo: "proveedor",
-        entidadId: data.proveedorId,
-        fecha: data.fecha,
-        concepto: data.concepto ?? "Pago",
-        debe: String(round2(data.monto)),
-        haber: "0",
-        origen: "pago",
-        medioPago: data.medioPago,
-        creadoPor: user.id,
-      })
-      .returning({ id: ccMovimientos.id });
-    await generarAsientoPago(tx, row.id, user.id);
-    return row.id;
-  });
-
-  await registrarAuditoria({
-    actorId: user.id,
-    accion: "crear",
-    entidad: "cc_movimiento",
-    entidadId: rowId,
-    datos: { entidadTipo: "proveedor", proveedorId: data.proveedorId, monto: data.monto },
-  });
-
-  revalidatePath(`/proveedores/${data.proveedorId}`);
-  revalidatePath("/proveedores");
-  revalidatePath("/finanzas");
-  return { ok: true, id: rowId };
+  await requireRole(["admin", "ventas"]);
+  const p = pagoInput.safeParse(input);
+  if (!p.success) return { ok: false, error: p.error.issues[0].message };
+  return registrarCompatible(
+    "orden_pago",
+    p.data.proveedorId,
+    p.data.fecha,
+    p.data.monto,
+    p.data.medioPago,
+    p.data.concepto,
+  );
 }
 
 /** Ajuste manual del saldo (ver convención de signo en el schema). Solo admin. */
@@ -154,7 +139,11 @@ export async function registrarAjusteCc(
     accion: "crear",
     entidad: "cc_movimiento",
     entidadId: row.id,
-    datos: { entidadTipo: data.entidadTipo, entidadId: data.entidadId, monto: data.monto },
+    datos: {
+      entidadTipo: data.entidadTipo,
+      entidadId: data.entidadId,
+      monto: data.monto,
+    },
   });
 
   const base = data.entidadTipo === "cliente" ? "/clientes" : "/proveedores";

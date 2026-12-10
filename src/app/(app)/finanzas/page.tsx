@@ -31,6 +31,16 @@ export default async function FinanzasPage() {
 
   const rutas = [
     {
+      href: "/finanzas/iva",
+      titulo: "Libro IVA",
+      desc: "D?bito y cr?dito por mes de emisi?n; exportaci?n para la contadora.",
+    },
+    {
+      href: "/tesoreria?accion=apertura",
+      titulo: "Asiento manual / apertura",
+      desc: "Carga de saldos iniciales y ajustes de partida doble (admin).",
+    },
+    {
       href: "/finanzas/balance-general",
       titulo: "Balance general",
       desc: "Balance de comprobación y estado patrimonial por cuenta.",

@@ -12,9 +12,9 @@ export const CUENTAS = {
   capitalInicial: "3.1.1",
   ventas: "4.1.1",
   cmv: "5.1.1",
-  gastosOperativos: "5.1.2",
-  fabricacion: "5.1.3",
-  perdidaInsumos: "5.1.4",
+  gastosOperativos: "5.3.1",
+  fabricacion: "5.3.2",
+  perdidaInsumos: "5.3.3",
 } as const;
 
 export const TIPO_CUENTA = ["activo", "pasivo", "pn", "rpos", "rneg"] as const;
@@ -53,9 +53,7 @@ export const cuentaInput = z
   .strict();
 export type CuentaInput = z.infer<typeof cuentaInput>;
 
-export const editarCuentaInput = cuentaInput
-  .extend({ id: z.uuid() })
-  .strict();
+export const editarCuentaInput = cuentaInput.extend({ id: z.uuid() }).strict();
 export type EditarCuentaInput = z.infer<typeof editarCuentaInput>;
 
 /** Redondea al centavo (los montos se guardan como string en Postgres). */

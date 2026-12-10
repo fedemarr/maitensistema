@@ -6,16 +6,12 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/db";
 import {
   bajasInsumo,
-  ccMovimientos,
   compraInsumoLineas,
   comprasInsumo,
   lotes,
   productos,
 } from "@/db/schema";
-import {
-  generarAsientoBaja,
-  generarAsientoCompra,
-} from "@/features/finanzas/lib/posting";
+import { generarAsientoBaja } from "@/features/finanzas/lib/posting";
 import { registrarAuditoria } from "@/lib/audit";
 import { requireRole } from "@/lib/auth";
 import { pppCompra, round2, round4 } from "@/lib/stock";
@@ -29,8 +25,7 @@ import {
 } from "./schema";
 
 export type ActionResult =
-  | { ok: true; id: string }
-  | { ok: false; error: string };
+  { ok: true; id: string } | { ok: false; error: string };
 
 async function skuEnUso(sku: string, exceptId?: string) {
   const rows = await db
@@ -187,7 +182,10 @@ export async function registrarCompra(
         columns: { stockInsumo: true, ppp: true, esInsumo: true },
       });
       if (!insumo || !insumo.esInsumo) {
-        return { ok: false as const, error: "Una línea no es un insumo válido." };
+        return {
+          ok: false as const,
+          error: "Una línea no es un insumo válido.",
+        };
       }
 
       const costoUnitario = l.cantidad > 0 ? l.costoTotal / l.cantidad : 0;
@@ -217,23 +215,8 @@ export async function registrarCompra(
         .where(eq(productos.id, l.insumoId));
     }
 
-    // Compra a crédito: queda en la cuenta corriente del proveedor.
-    if (data.medioPago === "credito" && data.proveedorId) {
-      await tx.insert(ccMovimientos).values({
-        entidadTipo: "proveedor",
-        entidadId: data.proveedorId,
-        fecha: data.fecha,
-        concepto: "Compra de insumos a crédito",
-        debe: "0",
-        haber: String(round2(total)),
-        origen: "compra_credito",
-        medioPago: "credito",
-        compraId: compra.id,
-        creadoPor: user.id,
-      });
-    }
-
-    await generarAsientoCompra(tx, compra.id, user.id);
+    // v1.9: esta carga registra recepción y costos físicos.
+    // La deuda y el IVA nacen en el comprobante único de Tesorería.
 
     return compra.id;
   });

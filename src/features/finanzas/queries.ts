@@ -1,6 +1,6 @@
 import "server-only";
 
-import { and, desc, eq, gte, lte, sql } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 
 import { db } from "@/db";
 import { asientoLineas, asientos, planCuentas } from "@/db/schema";
@@ -132,8 +132,8 @@ export async function estadoResultados(desde: string, hasta: string) {
     .innerJoin(planCuentas, eq(planCuentas.id, asientoLineas.cuentaId))
     .where(
       and(
-        gte(asientos.fecha, desde),
-        lte(asientos.fecha, hasta),
+        sql`coalesce((${asientos.periodoDevengado} || '-01')::date, ${asientos.fecha}) >= ${desde}`,
+        sql`coalesce((${asientos.periodoDevengado} || '-01')::date, ${asientos.fecha}) <= ${hasta}`,
         sql`${planCuentas.tipo} in ('rpos', 'rneg')`,
       ),
     )
@@ -145,7 +145,15 @@ export async function estadoResultados(desde: string, hasta: string) {
     const haber = Number(r.haber);
     const tipo = r.tipo as "rpos" | "rneg";
     const neto = tipo === "rpos" ? haber - debe : debe - haber;
-    return { cuentaId: r.cuentaId, codigo: r.codigo, nombre: r.nombre, tipo, debe, haber, neto };
+    return {
+      cuentaId: r.cuentaId,
+      codigo: r.codigo,
+      nombre: r.nombre,
+      tipo,
+      debe,
+      haber,
+      neto,
+    };
   });
 
   const ingresos = cuentas
@@ -197,13 +205,17 @@ export async function getAsiento(id: string) {
   const asiento = await db.query.asientos.findFirst({
     where: eq(asientos.id, id),
     with: {
-      movimiento: { columns: { id: true, tipo: true, fecha: true, observaciones: true } },
+      movimiento: {
+        columns: { id: true, tipo: true, fecha: true, observaciones: true },
+      },
       compra: { columns: { id: true, fecha: true, total: true } },
       orden: { columns: { id: true } },
       ccMovimiento: { columns: { id: true, concepto: true } },
       creador: { columns: { nombre: true } },
       lineas: {
-        with: { cuenta: { columns: { codigo: true, nombre: true, tipo: true } } },
+        with: {
+          cuenta: { columns: { codigo: true, nombre: true, tipo: true } },
+        },
       },
     },
   });

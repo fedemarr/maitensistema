@@ -1,3 +1,5 @@
+import { db } from "@/db";
+import { planCuentas } from "@/db/schema";
 import { listRubros } from "@/features/rubros/queries";
 import { puedeEscribir, requireUser } from "@/lib/auth";
 
@@ -15,11 +17,15 @@ export default async function RubrosPage() {
       <div>
         <h1 className="text-2xl font-semibold">Rubros</h1>
         <p className="text-sm text-muted-foreground">
-          Categorías de producto para organizar el catálogo.
+          Maestro único de conceptos con su cuenta contable.
         </p>
       </div>
 
-      <RubrosManager rubros={rubros} editable={editable} />
+      <RubrosManager
+        rubros={rubros}
+        editable={editable}
+        cuentas={await db.select().from(planCuentas)}
+      />
     </div>
   );
 }

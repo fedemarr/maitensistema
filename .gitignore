@@ -43,3 +43,7 @@ next-env.d.ts
 
 # Certificados/claves privadas (AFIP WSFE, etc.) - nunca commitear
 secrets/
+
+/tests/artifacts/
+
+/backups/

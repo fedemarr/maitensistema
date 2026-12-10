@@ -2,8 +2,18 @@ import "server-only";
 
 import { and, eq, inArray, ne } from "drizzle-orm";
 
-import { asientoLineas, asientos, clientes, facturas, movimientoItems, movimientos } from "@/db/schema";
-import { generarAsientoMovimiento, type Tx } from "@/features/finanzas/lib/posting";
+import {
+  asientoLineas,
+  asientos,
+  clientes,
+  facturas,
+  movimientoItems,
+  movimientos,
+} from "@/db/schema";
+import {
+  generarAsientoMovimiento,
+  type Tx,
+} from "@/features/finanzas/lib/posting";
 import { nombreCliente } from "@/features/clientes/schema";
 import { importesComprobante, type PrecioAncla } from "../importes";
 import {
@@ -40,7 +50,8 @@ export async function validarExterna(
   cliente: { nombre: string; condicionIva: string | null },
 ): Promise<{ errores: string[]; aviso: string | null }> {
   const errores: string[] = [];
-  if (d.puntoVenta === puntoVentaSistema()) errores.push(ERROR_PV_SISTEMA(d.puntoVenta));
+  if (d.puntoVenta === puntoVentaSistema())
+    errores.push(ERROR_PV_SISTEMA(d.puntoVenta));
 
   const dup = await tx
     .select({
@@ -62,14 +73,24 @@ export async function validarExterna(
     )
     .limit(1);
   if (dup[0]) {
-    const quien = dup[0].razonSocial ? nombreCliente({ razonSocial: dup[0].razonSocial, nombreFantasia: dup[0].nombreFantasia }) : "sin cliente";
+    const quien = dup[0].razonSocial
+      ? nombreCliente({
+          razonSocial: dup[0].razonSocial,
+          nombreFantasia: dup[0].nombreFantasia,
+        })
+      : "sin cliente";
     errores.push(
       `La ${numeroComprobante(d.tipoComprobante, d.puntoVenta, d.numero)} ya está cargada en la venta del ${fmtFecha(dup[0].fecha)} a ${quien}.`,
     );
   }
 
-  const aviso = avisoTipoExterna(d.tipoComprobante, cliente.condicionIva, cliente.nombre);
-  if (aviso && !d.confirmaTipo) errores.push(`${aviso} Si es así, marcá "Es correcto igual".`);
+  const aviso = avisoTipoExterna(
+    d.tipoComprobante,
+    cliente.condicionIva,
+    cliente.nombre,
+  );
+  if (aviso && !d.confirmaTipo)
+    errores.push(`${aviso} Si es así, marcá "Es correcto igual".`);
   return { errores, aviso };
 }
 
@@ -87,7 +108,12 @@ export async function clienteDeMovimiento(tx: Tx, movimientoId: string) {
     .leftJoin(clientes, eq(clientes.id, movimientos.clienteId))
     .where(eq(movimientos.id, movimientoId));
   return {
-    nombre: m?.razonSocial ? nombreCliente({ razonSocial: m.razonSocial, nombreFantasia: m.nombreFantasia }) : "El cliente",
+    nombre: m?.razonSocial
+      ? nombreCliente({
+          razonSocial: m.razonSocial,
+          nombreFantasia: m.nombreFantasia,
+        })
+      : "El cliente",
     condicionIva: m?.condicionIva ?? null,
     docTipo: m?.docTipo ?? "sin_doc",
     docNumero: m?.docNumero ?? null,
@@ -126,9 +152,19 @@ export async function guardarExterna(
   );
   const cli = await clienteDeMovimiento(tx, movimientoId);
   const digitos = (cli.docNumero ?? "").replace(/\D/g, "");
-  const docTipo = cli.docTipo === "cuit" && digitos.length === 11 ? 80 : cli.docTipo === "dni" && digitos ? 96 : 99;
+  const docTipo =
+    cli.docTipo === "cuit" && digitos.length === 11
+      ? 80
+      : cli.docTipo === "dni" && digitos
+        ? 96
+        : 99;
 
+  const movCliente = await tx.query.movimientos.findFirst({
+    where: eq(movimientos.id, movimientoId),
+    columns: { clienteId: true },
+  });
   const valores = {
+    clienteId: movCliente?.clienteId,
     puntoVenta: d.puntoVenta,
     tipoComprobante: d.tipoComprobante,
     codigoComprobante: CODIGO_EXTERNA[d.tipoComprobante],
@@ -151,21 +187,38 @@ export async function guardarExterna(
     columns: { id: true },
   });
   if (existente) {
-    await tx.update(facturas).set({ ...valores, updatedAt: new Date() }).where(eq(facturas.id, existente.id));
+    await tx
+      .update(facturas)
+      .set({ ...valores, updatedAt: new Date() })
+      .where(eq(facturas.id, existente.id));
     return existente.id;
   }
   const [row] = await tx
     .insert(facturas)
-    .values({ movimientoId, ...valores, origen: "externa", emitidoPor: actorId })
+    .values({
+      movimientoId,
+      ...valores,
+      origen: "externa",
+      emitidoPor: actorId,
+    })
     .returning({ id: facturas.id });
   return row.id;
 }
 
 /** Fija el estado de facturación (con quién y cuándo, para la columna). */
-export async function fijarEstado(tx: Tx, movimientoId: string, estado: EstadoFacturacion, actorId: string | null) {
+export async function fijarEstado(
+  tx: Tx,
+  movimientoId: string,
+  estado: EstadoFacturacion,
+  actorId: string | null,
+) {
   await tx
     .update(movimientos)
-    .set({ estadoFacturacion: estado, facturacionPor: actorId, facturacionEn: new Date() })
+    .set({
+      estadoFacturacion: estado,
+      facturacionPor: actorId,
+      facturacionEn: new Date(),
+    })
     .where(eq(movimientos.id, movimientoId));
 }
 
@@ -174,11 +227,20 @@ export async function fijarEstado(tx: Tx, movimientoId: string, estado: EstadoFa
  * comprobante" cambia el IVA débito, y la externa lleva su número de referencia.
  * Solo toca el asiento del hecho (origen "movimiento"), nunca los de NC o cobros.
  */
-export async function reasentarVenta(tx: Tx, movimientoId: string, actorId: string | null) {
+export async function reasentarVenta(
+  tx: Tx,
+  movimientoId: string,
+  actorId: string | null,
+) {
   const viejos = await tx
     .select({ id: asientos.id })
     .from(asientos)
-    .where(and(eq(asientos.movimientoId, movimientoId), eq(asientos.origen, "movimiento")));
+    .where(
+      and(
+        eq(asientos.movimientoId, movimientoId),
+        eq(asientos.origen, "movimiento"),
+      ),
+    );
   for (const a of viejos) {
     await tx.delete(asientoLineas).where(eq(asientoLineas.asientoId, a.id));
     await tx.delete(asientos).where(eq(asientos.id, a.id));

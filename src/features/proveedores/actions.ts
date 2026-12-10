@@ -1,121 +1,83 @@
-"use server";
-
-import { eq } from "drizzle-orm";
+﻿"use server";
+import { and, eq, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
-
 import { db } from "@/db";
 import { proveedores } from "@/db/schema";
 import { registrarAuditoria } from "@/lib/audit";
 import { requireRole } from "@/lib/auth";
-import { contarMovimientosDeProveedor, nombreEnUso } from "./queries";
 import { proveedorInput, type ProveedorInput } from "./schema";
-
 export type ActionResult =
-  | { ok: true; id: string }
-  | { ok: false; error: string };
-
+  { ok: true; id: string } | { ok: false; error: string };
 export async function guardarProveedor(
   input: ProveedorInput,
   id?: string,
 ): Promise<ActionResult> {
-  const user = await requireRole(["admin", "ventas"]);
-
-  const parsed = proveedorInput.safeParse(input);
-  if (!parsed.success) {
-    return { ok: false, error: parsed.error.issues[0]?.message ?? "Datos inválidos." };
-  }
-  const data = parsed.data;
-
-  if (await nombreEnUso(data.nombre, id)) {
+  const user = await requireRole(["admin", "ventas"]),
+    p = proveedorInput.safeParse(input);
+  if (!p.success)
+    return { ok: false, error: p.error.issues.map((i) => i.message).join(" ") };
+  const d = p.data;
+  try {
+    const dup = await db
+      .select({ id: proveedores.id })
+      .from(proveedores)
+      .where(
+        and(
+          sql`regexp_replace(${proveedores.cuit}, '\D','','g')=${d.cuit}`,
+          id ? sql`${proveedores.id}<>${id}` : undefined,
+        ),
+      )
+      .limit(1);
+    if (dup.length)
+      return { ok: false, error: "Ya existe un proveedor con ese CUIT." };
+    let pid = id;
+    if (id) {
+      await db.update(proveedores).set(d).where(eq(proveedores.id, id));
+    } else {
+      const [r] = await db.insert(proveedores).values(d).returning();
+      pid = r.id;
+    }
+    await registrarAuditoria({
+      actorId: user.id,
+      accion: id ? "editar" : "crear",
+      entidad: "proveedor",
+      entidadId: pid!,
+      datos: d,
+    });
+    revalidatePath("/proveedores", "layout");
+    return { ok: true, id: pid! };
+  } catch {
     return {
       ok: false,
-      error: `Ya existe un proveedor con el nombre "${data.nombre}".`,
+      error: "No se pudo guardar. Revisá que el CUIT no esté repetido.",
     };
   }
-
-  const proveedorId = await db.transaction(async (tx) => {
-    let pid = id;
-
-    if (pid) {
-      await tx
-        .update(proveedores)
-        .set({
-          nombre: data.nombre,
-          cuit: data.cuit,
-          email: data.email,
-          telefono: data.telefono,
-          notas: data.notas,
-        })
-        .where(eq(proveedores.id, pid));
-    } else {
-      const [row] = await tx
-        .insert(proveedores)
-        .values({
-          nombre: data.nombre,
-          cuit: data.cuit,
-          email: data.email,
-          telefono: data.telefono,
-          notas: data.notas,
-        })
-        .returning({ id: proveedores.id });
-      pid = row.id;
-    }
-
-    return pid;
-  });
-
-  await registrarAuditoria({
-    actorId: user.id,
-    accion: id ? "editar" : "crear",
-    entidad: "proveedor",
-    entidadId: proveedorId,
-    datos: { nombre: data.nombre },
-  });
-
-  revalidatePath("/proveedores");
-  revalidatePath(`/proveedores/${proveedorId}`);
-  return { ok: true, id: proveedorId };
 }
-
 export async function toggleProveedorActivo(
   id: string,
   activo: boolean,
 ): Promise<ActionResult> {
-  const user = await requireRole(["admin", "ventas"]);
+  const u = await requireRole(["admin", "ventas"]);
   await db.update(proveedores).set({ activo }).where(eq(proveedores.id, id));
   await registrarAuditoria({
-    actorId: user.id,
+    actorId: u.id,
     accion: "editar",
     entidad: "proveedor",
     entidadId: id,
     datos: { activo },
   });
-  revalidatePath("/proveedores");
-  revalidatePath(`/proveedores/${id}`);
+  revalidatePath("/proveedores", "layout");
   return { ok: true, id };
 }
-
 export async function eliminarProveedor(id: string): Promise<ActionResult> {
-  const user = await requireRole(["admin"]);
-
-  const movimientos = await contarMovimientosDeProveedor(id);
-  if (movimientos > 0) {
-    return {
-      ok: false,
-      error:
-        "El proveedor tiene movimientos registrados. Marcá el proveedor como inactivo en lugar de eliminarlo.",
-    };
-  }
-
-  await db.delete(proveedores).where(eq(proveedores.id, id));
-
-  await registrarAuditoria({
-    actorId: user.id,
-    accion: "borrar",
-    entidad: "proveedor",
-    entidadId: id,
-  });
-
-  revalidatePath("/proveedores");
-  return { ok: true, id };
+  return toggleProveedorActivo(id, false);
+}
+export async function maestrosProveedor() {
+  await requireRole(["admin", "ventas"]);
+  const { rubros, planCuentas } = await import("@/db/schema");
+  const [r, p] = await Promise.all([
+    db.select().from(rubros),
+    db.select().from(planCuentas),
+  ]);
+  return { rubros: r, plan: p };
 }

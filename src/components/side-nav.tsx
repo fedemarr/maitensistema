@@ -34,6 +34,8 @@ const NAV: { seccion: string; items: Item[] }[] = [
     items: [
       { href: "/", label: "Inicio", icon: LayoutDashboardIcon },
       { href: "/movimientos", label: "Movimientos", icon: ArrowLeftRightIcon },
+      { href: "/facturacion", label: "Facturaci?n", icon: BookOpenIcon },
+      { href: "/tesoreria", label: "Tesorer?a", icon: LandmarkIcon },
       { href: "/produccion", label: "Producción", icon: FactoryIcon },
       { href: "/stock", label: "Stock", icon: BoxesIcon },
       {
@@ -74,9 +76,18 @@ const NAV: { seccion: string; items: Item[] }[] = [
     seccion: "Configuración",
     items: [
       { href: "/config/rubros", label: "Rubros", icon: ShapesIcon },
+      {
+        href: "/config/reglas-conciliacion",
+        label: "Reglas de conciliación",
+        icon: LandmarkIcon,
+      },
       { href: "/costos-fijos", label: "Costos fijos", icon: LandmarkIcon },
       { href: "/config/usuarios", label: "Usuarios", icon: UserCogIcon },
-      { href: "/config/integraciones", label: "Integraciones", icon: PlugZapIcon },
+      {
+        href: "/config/integraciones",
+        label: "Integraciones",
+        icon: PlugZapIcon,
+      },
       { href: "/seguridad", label: "Seguridad", icon: ShieldCheckIcon },
     ],
   },

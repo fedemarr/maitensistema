@@ -154,3 +154,51 @@ La lista completa y decisiones tomadas está en
 [`docs/fase-2-estado.md`](docs/fase-2-estado.md) y en la pantalla `Inicio`.
 La implementación de contabilidad se documenta en
 [`docs/contabilidad-diseno.md`](docs/contabilidad-diseno.md).
+
+## Adendas v1.9 y v1.10 — Tesorería, Proveedores y Facturación
+
+Rutas: `/tesoreria`, `/facturacion`, `/config/reglas-conciliacion` y
+`/finanzas/iva`. Los formularios de factura y NC se comparten con Movimientos.
+Los comprobantes con CAE conservan sus datos; los intentos de emisión guardados
+permiten recuperar una respuesta de ARCA sin volver a emitir. Abrir una emisión
+pendiente y recuperarla con los mismos datos; no reemplazarla por otra solicitud.
+
+### Migración y publicación
+
+1. Verificar el respaldo y ejecutar `pnpm db:migrate` antes de publicar el código.
+   `0013_tesoreria_facturacion` crea documentos, cuentas, reglas, políticas de
+   lectura y el bucket privado para PDF de proveedores.
+2. Los asientos históricos se conservan y se agregan reclasificaciones de ventas
+   no efectivas a Deudores y compras a Proveedores/Insumos. Las antiguas cuentas
+   5.1.2/3/4 conservan sus movimientos con códigos 5.3.1/2/3; los códigos 5.1.2/3/4
+   se asignan a Alquileres, Servicios y Honorarios.
+3. Las compras históricas con proveedor se migran a comprobantes sin respaldo
+   con referencia MIG-. Completar desde “Llegó la factura”, sin duplicar deuda.
+   El proveedor exacto “Droguería del Sur (test cc)” queda inactivo conservando
+   sus registros de auditoría.
+4. Revisar la apertura con Nati/Lautaro en Tesorería → Asiento manual / apertura
+   (admin). No se inventan saldos ni se cobran transferencias históricas: cargar
+   los recibos retroactivos o realizar la apertura acordada.
+5. Los correos utilizan `RESEND_API_KEY` y `RESEND_FROM`; ARCA conserva las
+   variables y el certificado existentes. Los fallos de envío se guardan.
+
+La recepción de insumos registra stock/PPP; su factura se carga en Tesorería.
+Producción transfiere materia prima a mercadería y no supone un pago a fábrica:
+la factura de fabricación también se carga en Tesorería, según v1.9 hasta la
+futura v1.8. Costos fijos es presupuesto por rubro; el resultado usa gastos reales
+devengados.
+
+El importador lee el XLS BIFF del BBVA y XLSX/CSV con Fecha, Concepto o
+Descripción, Crédito/Débito o Importe, y Saldo opcional. Los egresos son negativos.
+Tarjeta admite ese esquema y carga manual. Mercado Pago permite cobros y pases,
+pero su conciliación queda excluida, igual que la valuación mensual de FCI de
+segunda etapa, tal como indica la entrega.
+
+### Verificación
+
+- `pnpm test`: PostgreSQL aislado en memoria; migración, recibos, comisiones,
+  créditos, facturas mixtas, NC/ND, FIFO, recuperación de CAE simulado, pagos,
+  contraasientos, IVA/devengado, BBVA y PDF multipágina.
+- `pnpm typecheck`, `pnpm lint`, `pnpm build` y `pnpm db:generate`.
+- Las pruebas no cargan `.env.local`, no escriben en Supabase, no piden CAE reales
+  ni envían correos. El puerto local 54329 debe estar libre.

@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { toast } from "sonner";
 
+import { Elegir } from "@/components/gestion/primitives";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -50,15 +51,18 @@ function hoy() {
 export function CostosFijosManager({
   costos,
   editable,
+  rubros,
 }: {
   costos: CostoFijoRow[];
   editable: boolean;
+  rubros: { id: string; nombre: string }[];
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
 
   // Alta
   const [concepto, setConcepto] = useState("");
+  const [rubroId, setRubroId] = useState("");
   const [categoria, setCategoria] = useState<CategoriaCostoFijo>("otros");
   const [monto, setMonto] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -66,7 +70,8 @@ export function CostosFijosManager({
   // Nueva versión / baja
   const [editando, setEditando] = useState<CostoFijoRow | null>(null);
   const [nuevoMonto, setNuevoMonto] = useState("");
-  const [nuevaCategoria, setNuevaCategoria] = useState<CategoriaCostoFijo>("otros");
+  const [nuevaCategoria, setNuevaCategoria] =
+    useState<CategoriaCostoFijo>("otros");
 
   function onCrear(e: React.FormEvent) {
     e.preventDefault();
@@ -74,6 +79,7 @@ export function CostosFijosManager({
     startTransition(async () => {
       const res = await crearCostoFijo({
         concepto,
+        rubroId,
         categoria,
         montoMensual: Number(monto || 0),
         vigenteDesde: hoy(),
@@ -136,18 +142,32 @@ export function CostosFijosManager({
           onSubmit={onCrear}
           className="grid gap-2 rounded-lg border bg-muted/30 p-3 sm:grid-cols-[1fr_9rem_8rem_auto]"
         >
-          <Input
-            placeholder="Concepto (ej: Alquiler del taller)"
-            value={concepto}
-            onChange={(e) => setConcepto(e.target.value)}
-          />
+          <Elegir
+            aria-label="Concepto del presupuesto"
+            value={rubroId}
+            onChange={(e) => {
+              setRubroId(e.target.value);
+              setConcepto(
+                rubros.find((r) => r.id === e.target.value)?.nombre ?? "",
+              );
+            }}
+          >
+            <option value="">Concepto / rubro</option>
+            {rubros.map((r) => (
+              <option key={r.id} value={r.id}>
+                {r.nombre}
+              </option>
+            ))}
+          </Elegir>
           <Select
             items={CATEGORIAS_COSTO_FIJO.map((c) => ({
               label: CATEGORIA_LABEL[c],
               value: c,
             }))}
             value={categoria}
-            onValueChange={(v) => setCategoria((v as CategoriaCostoFijo) ?? "otros")}
+            onValueChange={(v) =>
+              setCategoria((v as CategoriaCostoFijo) ?? "otros")
+            }
           >
             <SelectTrigger className="w-full">
               <SelectValue />
@@ -207,7 +227,9 @@ export function CostosFijosManager({
                     </TableCell>
                     <TableCell className="text-xs text-muted-foreground">
                       {fmtDate(c.vigenteDesde)}
-                      {c.vigenteHasta ? ` → ${fmtDate(c.vigenteHasta)}` : ""}{" "}
+                      {c.vigenteHasta
+                        ? ` → ${fmtDate(c.vigenteHasta)}`
+                        : ""}{" "}
                       {vigente ? (
                         <Badge variant="secondary" className="ml-1">
                           Vigente

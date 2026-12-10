@@ -6,12 +6,7 @@ import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Dialog,
   DialogContent,
@@ -101,12 +96,19 @@ export function CcCliente({
         <div>
           <CardTitle className="text-base">Cuenta corriente</CardTitle>
           <p className="text-xs text-muted-foreground">
-            importes con IVA (lo que el cliente paga) · los KPIs de ingresos son netos: la
-            diferencia es el IVA
+            importes con IVA (lo que el cliente paga) · los KPIs de ingresos son
+            netos: la diferencia es el IVA
           </p>
         </div>
         {editable ? (
-          <Button size="sm" onClick={() => setOpen(true)}>
+          <Button
+            size="sm"
+            onClick={() =>
+              router.push(
+                `/tesoreria?vista=cobranzas&accion=recibo&tercero=${clienteId}`,
+              )
+            }
+          >
             Registrar cobro
           </Button>
         ) : null}
@@ -120,7 +122,10 @@ export function CcCliente({
             vencido > 0 ? (
               <Badge variant="destructive">Vencido {fmtMoney(vencido)}</Badge>
             ) : (
-              <Badge variant="secondary" className="bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200">
+              <Badge
+                variant="secondary"
+                className="bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200"
+              >
                 Nos debe · dentro del plazo
               </Badge>
             )
@@ -153,15 +158,18 @@ export function CcCliente({
                 {historial.map((h) => (
                   <TableRow key={h.id}>
                     <TableCell>{fmtDate(h.fecha)}</TableCell>
-                    <TableCell className="font-medium">
-                      {h.concepto}
-                    </TableCell>
+                    <TableCell className="font-medium">{h.concepto}</TableCell>
                     <TableCell>
                       <Badge variant="secondary">
                         {ORIGEN_CC_LABEL[h.origen]}
                       </Badge>
                     </TableCell>
-                    <TableCell className={cn("whitespace-nowrap", h.vencido && "font-medium text-destructive")}>
+                    <TableCell
+                      className={cn(
+                        "whitespace-nowrap",
+                        h.vencido && "font-medium text-destructive",
+                      )}
+                    >
                       {Number(h.debe) && h.vence ? fmtDate(h.vence) : "—"}
                     </TableCell>
                     <TableCell className="text-right tabular-nums">
@@ -175,10 +183,13 @@ export function CcCliente({
               </TableBody>
             </Table>
             <p className="border-t px-3 py-2 text-xs text-muted-foreground">
-              &quot;Vence&quot; = fecha de la venta + plazo de la condición de pago (
-              {condicionPago === "cta_cte" ? `${plazoDias ?? 0} días` : "contado: vence en el día"}).
-              Una venta a crédito a un cliente de contado igual se registra: el sistema avisa, no
-              bloquea.
+              &quot;Vence&quot; = fecha de la venta + plazo de la condición de
+              pago (
+              {condicionPago === "cta_cte"
+                ? `${plazoDias ?? 0} días`
+                : "contado: vence en el día"}
+              ). Una venta a crédito a un cliente de contado igual se registra:
+              el sistema avisa, no bloquea.
             </p>
           </div>
         ) : (
@@ -212,7 +223,9 @@ export function CcCliente({
                 }))}
                 value={medioPago}
                 onValueChange={(v) =>
-                  setMedioPago((v as (typeof MEDIOS_PAGO_CC)[number]) ?? "efectivo")
+                  setMedioPago(
+                    (v as (typeof MEDIOS_PAGO_CC)[number]) ?? "efectivo",
+                  )
                 }
               >
                 <SelectTrigger className="w-full">

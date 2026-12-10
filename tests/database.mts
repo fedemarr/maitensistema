@@ -1,0 +1,36 @@
+﻿import { PGlite } from "@electric-sql/pglite";
+import { PGLiteSocketServer } from "@electric-sql/pglite-socket";
+import { readFileSync } from "node:fs";
+const pg = await PGlite.create();
+await pg.exec(
+  `create role authenticated;create schema auth;create function auth.uid() returns uuid language sql stable as $$select null::uuid$$;`,
+);
+await pg.exec(
+  readFileSync("tests/fixtures/pre-tesoreria.sql", "utf8").replaceAll(
+    "--> statement-breakpoint",
+    "",
+  ),
+);
+// Baseline plan before v1.9. No live data or external service is touched.
+await pg.exec(
+  `insert into plan_cuentas(codigo,nombre,rubro,tipo) values ('1.1.1','Caja','Activo','activo'),('1.1.2','Banco','Activo','activo'),('1.1.3','Mercadería','Activo','activo'),('1.1.4','Deudores','Activo','activo'),('1.1.5','Consignación','Activo','activo'),('2.1.1','Proveedores','Pasivo','pasivo'),('2.1.2','IVA débito','Pasivo','pasivo'),('3.1.1','Capital','PN','pn'),('4.1.1','Ventas','Ingresos','rpos'),('5.1.1','CMV','Gastos','rneg'),('5.1.2','Operativos','Gastos','rneg'),('5.1.3','Fabricación','Gastos','rneg'),('5.1.4','Pérdida','Gastos','rneg')`,
+);
+await pg.exec(
+  readFileSync("drizzle/0013_tesoreria_facturacion.sql", "utf8").replaceAll(
+    "--> statement-breakpoint",
+    "",
+  ),
+);
+console.log("MIGRACIÓN: OK");
+const server = new PGLiteSocketServer({
+  db: pg,
+  host: "127.0.0.1",
+  port: 54329,
+});
+await server.start();
+console.log("TEST_DB_READY");
+process.on("SIGINT", async () => {
+  await server.stop();
+  await pg.close();
+  process.exit();
+});

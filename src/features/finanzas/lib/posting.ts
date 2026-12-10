@@ -17,15 +17,28 @@ import {
   planCuentas,
   productos,
 } from "@/db/schema";
-import { importesComprobante, renglonNeto, type PrecioAncla } from "@/features/afip/importes";
+import {
+  importesComprobante,
+  renglonNeto,
+  type PrecioAncla,
+} from "@/features/afip/importes";
 import { tipoFacturaEsperado } from "@/features/afip/schema";
-import { reglaDe, TIPO_LABEL, type TipoManual } from "@/features/movimientos/schema";
+import {
+  reglaDe,
+  TIPO_LABEL,
+  type TipoManual,
+} from "@/features/movimientos/schema";
 import { CUENTAS, redondear } from "../schema";
 
 /** Tipo de la transacción de Drizzle (el mismo que recibe `db.transaction`). */
 export type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
-type LineaSpec = { codigo: string; debe: number; haber: number; concepto?: string };
+type LineaSpec = {
+  codigo: string;
+  debe: number;
+  haber: number;
+  concepto?: string;
+};
 
 /** Cuenta de caja/banco según el medio de pago. `credito` → null (lo resuelve el llamador). */
 function cuentaMedioPago(medioPago: string | null | undefined): string | null {
@@ -49,7 +62,7 @@ function monto(n: number): string {
  * Inserta un asiento balanceado. Resuelve los códigos de cuenta, valida que
  * debe == haber y que no haya líneas en cero. Lanza (rollback) si algo falla.
  */
-async function insertarAsiento(
+export async function insertarAsiento(
   tx: Tx,
   args: {
     fecha: string;
@@ -129,7 +142,13 @@ export async function generarAsientoMovimiento(
 ): Promise<string | null> {
   const mov = await tx.query.movimientos.findFirst({
     where: eq(movimientos.id, movimientoId),
-    columns: { tipo: true, fecha: true, medioPago: true, estadoFacturacion: true, clienteId: true },
+    columns: {
+      tipo: true,
+      fecha: true,
+      medioPago: true,
+      estadoFacturacion: true,
+      clienteId: true,
+    },
   });
   if (!mov) throw new Error("No encontré el movimiento.");
   if (mov.tipo === "produccion") return null;
@@ -168,14 +187,24 @@ export async function generarAsientoMovimiento(
   let refComprobante = "";
   if (mov.estadoFacturacion === "externa") {
     const f = await tx.query.facturas.findFirst({
-      where: and(eq(facturas.movimientoId, movimientoId), eq(facturas.origen, "externa")),
+      where: and(
+        eq(facturas.movimientoId, movimientoId),
+        eq(facturas.origen, "externa"),
+      ),
       columns: { tipoComprobante: true, puntoVenta: true, numero: true },
     });
-    if (f) refComprobante = ` · Fact. ${f.tipoComprobante} ${String(f.puntoVenta).padStart(5, "0")}-${String(f.numero).padStart(8, "0")} (ext.)`;
+    if (f)
+      refComprobante = ` · Fact. ${f.tipoComprobante} ${String(f.puntoVenta).padStart(5, "0")}-${String(f.numero).padStart(8, "0")} (ext.)`;
   }
   const desc = `${TIPO_LABEL[tipo]} ${movimientoId.slice(0, 8)}${refComprobante}`;
   const ref = { movimientoId };
-  const base = { fecha: mov.fecha, descripcion: desc, origen: "movimiento", creadorId, ref };
+  const base = {
+    fecha: mov.fecha,
+    descripcion: desc,
+    origen: "movimiento",
+    creadorId,
+    ref,
+  };
 
   // Venta / venta desde consignación → CMV + Ventas + IVA Débito Fiscal.
   if (regla.impacto === "ingreso") {
@@ -193,7 +222,10 @@ export async function generarAsientoMovimiento(
     let iva = 0;
     if (mov.estadoFacturacion !== "sin_comprobante") {
       const f = await tx.query.facturas.findFirst({
-        where: and(eq(facturas.movimientoId, movimientoId), inArray(facturas.tipoComprobante, ["A", "B", "C"])),
+        where: and(
+          eq(facturas.movimientoId, movimientoId),
+          inArray(facturas.tipoComprobante, ["A", "B", "C"]),
+        ),
         columns: { importeNeto: true, importeIva: true },
       });
       if (f) {
@@ -201,26 +233,51 @@ export async function generarAsientoMovimiento(
         iva = redondear(Number(f.importeIva));
       } else {
         const cli = mov.clienteId
-          ? await tx.query.clientes.findFirst({ where: eq(clientes.id, mov.clienteId), columns: { condicionIva: true } })
+          ? await tx.query.clientes.findFirst({
+              where: eq(clientes.id, mov.clienteId),
+              columns: { condicionIva: true },
+            })
           : null;
-        const imp = importesComprobante(tipoFacturaEsperado(cli?.condicionIva), precios);
+        const imp = importesComprobante(
+          tipoFacturaEsperado(cli?.condicionIva),
+          precios,
+        );
         totalNeto = imp.neto;
         iva = imp.iva;
       }
     }
     const totalConIva = redondear(totalNeto + iva);
     const cuentaCobro =
-      mov.medioPago === "credito"
-        ? CUENTAS.deudoresPorVentas
-        : (cuentaMedioPago(mov.medioPago) ?? CUENTAS.caja);
+      mov.medioPago === "efectivo" ? CUENTAS.caja : CUENTAS.deudoresPorVentas;
+    await tx
+      .update(ccMovimientos)
+      .set({ debe: String(totalConIva) })
+      .where(
+        and(
+          eq(ccMovimientos.movimientoId, movimientoId),
+          eq(ccMovimientos.origen, "venta_credito"),
+        ),
+      );
     return insertarAsiento(tx, {
       ...base,
       lineas: [
-        { codigo: CUENTAS.cmv, debe: costoTotal, haber: 0, concepto: "Costo de la mercadería vendida" },
-        { codigo: cuentaMerc, debe: 0, haber: costoTotal, concepto: "Baja de mercadería" },
+        {
+          codigo: CUENTAS.cmv,
+          debe: costoTotal,
+          haber: 0,
+          concepto: "Costo de la mercadería vendida",
+        },
+        {
+          codigo: cuentaMerc,
+          debe: 0,
+          haber: costoTotal,
+          concepto: "Baja de mercadería",
+        },
         { codigo: cuentaCobro, debe: totalConIva, haber: 0 },
         { codigo: CUENTAS.ventas, debe: 0, haber: totalNeto },
-        ...(iva ? [{ codigo: CUENTAS.ivaDebitoFiscal, debe: 0, haber: iva }] : []),
+        ...(iva
+          ? [{ codigo: CUENTAS.ivaDebitoFiscal, debe: 0, haber: iva }]
+          : []),
       ],
     });
   }
@@ -242,7 +299,11 @@ export async function generarAsientoMovimiento(
       return insertarAsiento(tx, {
         ...base,
         lineas: [
-          { codigo: CUENTAS.mercaderiaConsignacion, debe: costoTotal, haber: 0 },
+          {
+            codigo: CUENTAS.mercaderiaConsignacion,
+            debe: costoTotal,
+            haber: 0,
+          },
           { codigo: CUENTAS.mercaderia, debe: 0, haber: costoTotal },
         ],
       });
@@ -252,7 +313,11 @@ export async function generarAsientoMovimiento(
         ...base,
         lineas: [
           { codigo: CUENTAS.mercaderia, debe: costoTotal, haber: 0 },
-          { codigo: CUENTAS.mercaderiaConsignacion, debe: 0, haber: costoTotal },
+          {
+            codigo: CUENTAS.mercaderiaConsignacion,
+            debe: 0,
+            haber: costoTotal,
+          },
         ],
       });
     }
@@ -300,14 +365,21 @@ export async function generarAsientoNotaCredito(
     descripcion: string;
   },
 ): Promise<string | null> {
-  const cuentaCobro =
-    args.medioPago === "credito"
-      ? CUENTAS.deudoresPorVentas
-      : (cuentaMedioPago(args.medioPago) ?? CUENTAS.caja);
+  const cuentaCobro = CUENTAS.deudoresPorVentas;
 
   const lineas: LineaSpec[] = [
-    { codigo: CUENTAS.ventas, debe: args.importeNeto, haber: 0, concepto: "Reversa por NC" },
-    { codigo: CUENTAS.ivaDebitoFiscal, debe: args.importeIva, haber: 0, concepto: "Reversa por NC" },
+    {
+      codigo: CUENTAS.ventas,
+      debe: args.importeNeto,
+      haber: 0,
+      concepto: "Reversa por NC",
+    },
+    {
+      codigo: CUENTAS.ivaDebitoFiscal,
+      debe: args.importeIva,
+      haber: 0,
+      concepto: "Reversa por NC",
+    },
     { codigo: cuentaCobro, debe: 0, haber: args.importeTotal },
   ];
 
@@ -316,8 +388,18 @@ export async function generarAsientoNotaCredito(
       ? CUENTAS.mercaderiaConsignacion
       : CUENTAS.mercaderia;
     lineas.push(
-      { codigo: cuentaMerc, debe: args.costoDevuelto, haber: 0, concepto: "Devolución física" },
-      { codigo: CUENTAS.cmv, debe: 0, haber: args.costoDevuelto, concepto: "Devolución física" },
+      {
+        codigo: cuentaMerc,
+        debe: args.costoDevuelto,
+        haber: 0,
+        concepto: "Devolución física",
+      },
+      {
+        codigo: CUENTAS.cmv,
+        debe: 0,
+        haber: args.costoDevuelto,
+        concepto: "Devolución física",
+      },
     );
   }
 
@@ -344,10 +426,7 @@ export async function generarAsientoCompra(
   if (!compra) throw new Error("No encontré la compra.");
 
   const total = redondear(Number(compra.total));
-  const contra =
-    compra.medioPago === "credito"
-      ? CUENTAS.proveedoresAPagar
-      : (cuentaMedioPago(compra.medioPago) ?? CUENTAS.caja);
+  const contra = CUENTAS.proveedoresAPagar;
 
   return insertarAsiento(tx, {
     fecha: compra.fecha,
@@ -356,7 +435,7 @@ export async function generarAsientoCompra(
     creadorId,
     ref: { compraId },
     lineas: [
-      { codigo: CUENTAS.mercaderia, debe: total, haber: 0 },
+      { codigo: "1.1.6", debe: total, haber: 0 },
       { codigo: contra, debe: 0, haber: total },
     ],
   });
@@ -374,11 +453,11 @@ export async function generarAsientoProduccion(
 ): Promise<string | null> {
   const orden = await tx.query.ordenesProduccion.findFirst({
     where: eq(ordenesProduccion.id, ordenId),
-    columns: { fechaCierre: true, fechaPrevista: true, fabricacionCobrada: true },
+    columns: { fechaCierre: true, fechaPrevista: true, costoMp: true },
   });
   if (!orden) throw new Error("No encontré la orden.");
 
-  const fab = redondear(Number(orden.fabricacionCobrada ?? 0));
+  const fab = redondear(Number(orden.costoMp ?? 0));
   if (fab === 0) return null;
 
   return insertarAsiento(tx, {
@@ -388,8 +467,13 @@ export async function generarAsientoProduccion(
     creadorId,
     ref: { ordenId },
     lineas: [
-      { codigo: CUENTAS.mercaderia, debe: fab, haber: 0, concepto: "Fabricación capitalizada en el terminado" },
-      { codigo: CUENTAS.caja, debe: 0, haber: fab, concepto: "Pago a la fábrica" },
+      {
+        codigo: CUENTAS.mercaderia,
+        debe: fab,
+        haber: 0,
+        concepto: "Materia prima incorporada al terminado",
+      },
+      { codigo: "1.1.6", debe: 0, haber: fab, concepto: "Consumo de insumos" },
     ],
   });
 }
@@ -415,7 +499,7 @@ export async function generarAsientoBaja(
     ref: { bajaId },
     lineas: [
       { codigo: CUENTAS.perdidaInsumos, debe: m, haber: 0 },
-      { codigo: CUENTAS.mercaderia, debe: 0, haber: m },
+      { codigo: "1.1.6", debe: 0, haber: m },
     ],
   });
 }
@@ -440,7 +524,11 @@ export async function generarAsientoCobro(
     creadorId,
     ref: { ccMovimientoId },
     lineas: [
-      { codigo: cuentaMedioPago(cc.medioPago) ?? CUENTAS.caja, debe: m, haber: 0 },
+      {
+        codigo: cuentaMedioPago(cc.medioPago) ?? CUENTAS.caja,
+        debe: m,
+        haber: 0,
+      },
       { codigo: CUENTAS.deudoresPorVentas, debe: 0, haber: m },
     ],
   });
@@ -467,7 +555,11 @@ export async function generarAsientoPago(
     ref: { ccMovimientoId },
     lineas: [
       { codigo: CUENTAS.proveedoresAPagar, debe: m, haber: 0 },
-      { codigo: cuentaMedioPago(cc.medioPago) ?? CUENTAS.caja, debe: 0, haber: m },
+      {
+        codigo: cuentaMedioPago(cc.medioPago) ?? CUENTAS.caja,
+        debe: 0,
+        haber: m,
+      },
     ],
   });
 }

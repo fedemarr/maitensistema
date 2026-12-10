@@ -16,10 +16,18 @@ import {
   stockLotes,
 } from "@/db/schema";
 import { pdfSubido } from "@/features/afip/actions";
-import { clienteDeMovimiento, guardarExterna, validarExterna } from "@/features/afip/lib/estado";
+import {
+  clienteDeMovimiento,
+  guardarExterna,
+  validarExterna,
+} from "@/features/afip/lib/estado";
 import { facturaDeMovimiento } from "@/features/afip/queries";
 import { completarPrecio, renglonNeto } from "@/features/afip/importes";
-import { estadoInicial, llevaFacturacion, numeroComprobante } from "@/features/afip/schema";
+import {
+  estadoInicial,
+  llevaFacturacion,
+  numeroComprobante,
+} from "@/features/afip/schema";
 import { generarAsientoMovimiento } from "@/features/finanzas/lib/posting";
 import { asientoLineas, asientos } from "@/db/schema";
 import { registrarAuditoria } from "@/lib/audit";
@@ -63,11 +71,12 @@ class Rollback extends Error {
     super(resultado.error);
   }
 }
-async function transaccion<T extends { ok: true } | { ok: false; error: string }>(
-  fn: (tx: Tx) => Promise<T>,
-): Promise<T> {
+async function transaccion<
+  T extends { ok: true } | { ok: false; error: string },
+>(fn: (tx: Tx) => Promise<T>): Promise<T> {
   try {
     return await db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(72411910)`);
       const r = await fn(tx);
       if (!r.ok) throw new Rollback(r as { ok: false; error: string });
       return r;
@@ -79,8 +88,7 @@ async function transaccion<T extends { ok: true } | { ok: false; error: string }
 }
 
 export type ActionResult =
-  | { ok: true; id: string }
-  | { ok: false; error: string };
+  { ok: true; id: string } | { ok: false; error: string };
 
 const revalidar = () => {
   revalidatePath("/movimientos");
@@ -106,9 +114,8 @@ export async function crearMovimiento(
   if (res.ok) {
     // Cambió el stock: empujarlo a Tiendanube después de responder.
     after(async () => {
-      const { sincronizarStockSeguro } = await import(
-        "@/features/tiendanube/sync"
-      );
+      const { sincronizarStockSeguro } =
+        await import("@/features/tiendanube/sync");
       await sincronizarStockSeguro();
     });
   }
@@ -135,7 +142,11 @@ export async function crearMovimientoComo(
   const data = parsed.data;
   const regla = reglaDe(data.tipo);
 
-  if (regla.tercero === "cliente_req" && !data.clienteId && !data.nuevoCliente) {
+  if (
+    regla.tercero === "cliente_req" &&
+    !data.clienteId &&
+    !data.nuevoCliente
+  ) {
     return {
       ok: false,
       error: llevaFacturacion(data.tipo)
@@ -143,12 +154,25 @@ export async function crearMovimientoComo(
         : "Este tipo de movimiento requiere un cliente.",
     };
   }
-  const comprobante = llevaFacturacion(data.tipo) ? (data.comprobante ?? "sistema") : null;
+  const comprobante = llevaFacturacion(data.tipo)
+    ? (data.comprobante ?? "sistema")
+    : null;
   if (comprobante === "externa" && !data.externa) {
-    return { ok: false, error: "Cargá los datos de la factura de ARCA (tipo, punto de venta, número y fecha)." };
+    return {
+      ok: false,
+      error:
+        "Cargá los datos de la factura de ARCA (tipo, punto de venta, número y fecha).",
+    };
   }
-  if (comprobante === "externa" && data.externa?.pdfPath && !(await pdfSubido(data.externa.pdfPath))) {
-    return { ok: false, error: "No se encontró el PDF subido. Probá adjuntarlo de nuevo." };
+  if (
+    comprobante === "externa" &&
+    data.externa?.pdfPath &&
+    !(await pdfSubido(data.externa.pdfPath))
+  ) {
+    return {
+      ok: false,
+      error: "No se encontró el PDF subido. Probá adjuntarlo de nuevo.",
+    };
   }
   if (regla.pideMedioPago && !data.medioPago) {
     return { ok: false, error: "La venta requiere un medio de pago." };
@@ -203,6 +227,7 @@ export async function crearMovimientoComo(
         observaciones: data.observaciones,
         // Adenda v1.5: toda venta nace con estado (Tienda Nube incluida: pendiente).
         estadoFacturacion: comprobante ? estadoInicial(comprobante) : null,
+        estadoCobro: data.medioPago === "efectivo" ? "cobrada" : "pendiente",
         facturacionPor: comprobante ? actorId : null,
         facturacionEn: comprobante ? new Date() : null,
         creadoPor: actorId,
@@ -384,9 +409,14 @@ export async function crearMovimientoComo(
 
       // ── Ingreso y costo del ítem (todo sin IVA, spec v1.2 §1.5) ──
       // Adenda v1.7: el precio tipeado (bruto o neto) manda; se guardan los dos.
-      const p = completarPrecio({ precioNeto: it.precioNeto, precioBruto: it.precioBruto, ancla: it.precioAncla });
-      const ing = regla.impacto === "ingreso" ? renglonNeto({ cantidad: abs, ...p }) : 0;
-      if (regla.pidePrecio && data.medioPago === "credito") {
+      const p = completarPrecio({
+        precioNeto: it.precioNeto,
+        precioBruto: it.precioBruto,
+        ancla: it.precioAncla,
+      });
+      const ing =
+        regla.impacto === "ingreso" ? renglonNeto({ cantidad: abs, ...p }) : 0;
+      if (regla.pidePrecio && data.medioPago !== "efectivo") {
         totalCredito += ing;
       }
       let costo = 0;
@@ -445,8 +475,15 @@ export async function crearMovimientoComo(
     if (comprobante === "externa" && data.externa) {
       const cli = await clienteDeMovimiento(tx, mov.id);
       const v = await validarExterna(tx, mov.id, data.externa, cli);
-      if (v.errores.length) return { ok: false as const, error: v.errores.join(" ") };
-      await guardarExterna(tx, mov.id, data.externa, actorId, data.externa.pdfPath ?? null);
+      if (v.errores.length)
+        return { ok: false as const, error: v.errores.join(" ") };
+      await guardarExterna(
+        tx,
+        mov.id,
+        data.externa,
+        actorId,
+        data.externa.pdfPath ?? null,
+      );
     }
 
     // Asiento contable de partida doble (lee el estado: sin comprobante → sin IVA débito).
@@ -469,7 +506,13 @@ export async function crearMovimientoComo(
         ? {
             estadoFacturacion: estadoInicial(comprobante),
             ...(comprobante === "externa" && data.externa
-              ? { comprobante: numeroComprobante(data.externa.tipoComprobante, Number(data.externa.puntoVenta), Number(data.externa.numero)) }
+              ? {
+                  comprobante: numeroComprobante(
+                    data.externa.tipoComprobante,
+                    Number(data.externa.puntoVenta),
+                    Number(data.externa.numero),
+                  ),
+                }
               : {}),
           }
         : {}),
@@ -492,6 +535,15 @@ async function reversarEfectos(
   movimientoId: string,
   tipoOriginal: TipoManual,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
+  const cobros = await tx.execute(
+    sql`select 1 from tesoreria_imputaciones i join documentos_tesoreria d on d.id=i.documento_id where i.movimiento_id=${movimientoId} and d.estado='confirmado' limit 1`,
+  );
+  if (cobros.length)
+    return {
+      ok: false,
+      error:
+        "La venta tiene recibos imputados. Anulá o reimputá los recibos antes de corregirla.",
+    };
   const regla = reglaDe(tipoOriginal);
   const items = await tx
     .select({
@@ -505,7 +557,10 @@ async function reversarEfectos(
 
   for (const it of items) {
     const tomas = await tx
-      .select({ loteId: movimientoItemLotes.loteId, cantidad: movimientoItemLotes.cantidad })
+      .select({
+        loteId: movimientoItemLotes.loteId,
+        cantidad: movimientoItemLotes.cantidad,
+      })
       .from(movimientoItemLotes)
       .where(eq(movimientoItemLotes.itemId, it.id));
 
@@ -516,15 +571,24 @@ async function reversarEfectos(
       if (cons.some((c) => c.vendidas > 0 || c.devueltas > 0)) {
         return {
           ok: false,
-          error: "No se puede editar/anular: parte de esta consignación ya se vendió o devolvió.",
+          error:
+            "No se puede editar/anular: parte de esta consignación ya se vendió o devolvió.",
         };
       }
-      for (const c of cons) await tx.delete(consignaciones).where(eq(consignaciones.id, c.id));
+      for (const c of cons)
+        await tx.delete(consignaciones).where(eq(consignaciones.id, c.id));
       for (const t of tomas) {
         await tx
           .update(stockLotes)
-          .set({ unidadesEnDeposito: sql`${stockLotes.unidadesEnDeposito} + ${t.cantidad}` })
-          .where(and(eq(stockLotes.productoId, it.productoId), eq(stockLotes.loteId, t.loteId)));
+          .set({
+            unidadesEnDeposito: sql`${stockLotes.unidadesEnDeposito} + ${t.cantidad}`,
+          })
+          .where(
+            and(
+              eq(stockLotes.productoId, it.productoId),
+              eq(stockLotes.loteId, t.loteId),
+            ),
+          );
       }
     } else if (regla.consig === "vender" && it.consignacionId) {
       const total = tomas.reduce((a, t) => a + t.cantidad, 0);
@@ -541,27 +605,53 @@ async function reversarEfectos(
       for (const t of tomas) {
         await tx
           .update(stockLotes)
-          .set({ unidadesEnDeposito: sql`${stockLotes.unidadesEnDeposito} - ${t.cantidad}` })
-          .where(and(eq(stockLotes.productoId, it.productoId), eq(stockLotes.loteId, t.loteId)));
+          .set({
+            unidadesEnDeposito: sql`${stockLotes.unidadesEnDeposito} - ${t.cantidad}`,
+          })
+          .where(
+            and(
+              eq(stockLotes.productoId, it.productoId),
+              eq(stockLotes.loteId, t.loteId),
+            ),
+          );
       }
-    } else if (regla.deposito === "resta" || (regla.deposito === "ajuste" && it.cantidad < 0)) {
+    } else if (
+      regla.deposito === "resta" ||
+      (regla.deposito === "ajuste" && it.cantidad < 0)
+    ) {
       for (const t of tomas) {
         await tx
           .update(stockLotes)
-          .set({ unidadesEnDeposito: sql`${stockLotes.unidadesEnDeposito} + ${t.cantidad}` })
-          .where(and(eq(stockLotes.productoId, it.productoId), eq(stockLotes.loteId, t.loteId)));
+          .set({
+            unidadesEnDeposito: sql`${stockLotes.unidadesEnDeposito} + ${t.cantidad}`,
+          })
+          .where(
+            and(
+              eq(stockLotes.productoId, it.productoId),
+              eq(stockLotes.loteId, t.loteId),
+            ),
+          );
       }
     } else if (regla.deposito === "ajuste" && it.cantidad > 0) {
       for (const t of tomas) {
         await tx
           .update(stockLotes)
-          .set({ unidadesEnDeposito: sql`${stockLotes.unidadesEnDeposito} - ${t.cantidad}` })
-          .where(and(eq(stockLotes.productoId, it.productoId), eq(stockLotes.loteId, t.loteId)));
+          .set({
+            unidadesEnDeposito: sql`${stockLotes.unidadesEnDeposito} - ${t.cantidad}`,
+          })
+          .where(
+            and(
+              eq(stockLotes.productoId, it.productoId),
+              eq(stockLotes.loteId, t.loteId),
+            ),
+          );
       }
     }
   }
 
-  await tx.delete(ccMovimientos).where(eq(ccMovimientos.movimientoId, movimientoId));
+  await tx
+    .delete(ccMovimientos)
+    .where(eq(ccMovimientos.movimientoId, movimientoId));
   const asientosViejos = await tx
     .select({ id: asientos.id })
     .from(asientos)
@@ -581,26 +671,38 @@ async function reversarEfectos(
 export async function anularMovimiento(id: string): Promise<ActionResult> {
   const user = await requireRole(["admin", "ventas"]);
 
-  const mov = await db.query.movimientos.findFirst({ where: eq(movimientos.id, id) });
+  const mov = await db.query.movimientos.findFirst({
+    where: eq(movimientos.id, id),
+  });
   if (!mov) return { ok: false, error: "No encontré el movimiento." };
   if (mov.tipo === "produccion") {
-    return { ok: false, error: "Este movimiento sale de una orden de producción. Anulá la orden." };
+    return {
+      ok: false,
+      error: "Este movimiento sale de una orden de producción. Anulá la orden.",
+    };
   }
   if (mov.estado !== "vigente") {
-    return { ok: false, error: "Este movimiento ya está anulado o tiene nota de crédito." };
+    return {
+      ok: false,
+      error: "Este movimiento ya está anulado o tiene nota de crédito.",
+    };
   }
   const factura = await facturaDeMovimiento(id);
   if (factura) {
     return {
       ok: false,
-      error: "Este movimiento tiene factura emitida — no se puede anular. Emití una nota de crédito.",
+      error:
+        "Este movimiento tiene factura emitida — no se puede anular. Emití una nota de crédito.",
     };
   }
 
   const result = await transaccion(async (tx) => {
     const rev = await reversarEfectos(tx, id, mov.tipo as TipoManual);
     if (!rev.ok) return rev;
-    await tx.update(movimientos).set({ estado: "anulado" }).where(eq(movimientos.id, id));
+    await tx
+      .update(movimientos)
+      .set({ estado: "anulado" })
+      .where(eq(movimientos.id, id));
     return { ok: true as const };
   });
   if (!result.ok) return result;
@@ -625,7 +727,13 @@ export type EditarMovimientoInput = {
   medioPago?: string | null;
   loteId?: string | null;
   observaciones?: string | null;
-  items: { productoId: string; cantidad: number; precioNeto?: number; precioBruto?: number; precioAncla?: "bruto" | "neto" }[];
+  items: {
+    productoId: string;
+    cantidad: number;
+    precioNeto?: number;
+    precioBruto?: number;
+    precioAncla?: "bruto" | "neto";
+  }[];
 };
 
 /**
@@ -640,10 +748,15 @@ export async function editarMovimiento(
 ): Promise<ActionResult> {
   const user = await requireRole(["admin", "ventas"]);
 
-  const mov = await db.query.movimientos.findFirst({ where: eq(movimientos.id, id) });
+  const mov = await db.query.movimientos.findFirst({
+    where: eq(movimientos.id, id),
+  });
   if (!mov) return { ok: false, error: "No encontré el movimiento." };
   if (mov.tipo === "produccion") {
-    return { ok: false, error: "Este movimiento sale de producción, no se edita acá." };
+    return {
+      ok: false,
+      error: "Este movimiento sale de producción, no se edita acá.",
+    };
   }
   if (mov.estado !== "vigente") {
     return { ok: false, error: "Este movimiento no está vigente." };
@@ -652,19 +765,28 @@ export async function editarMovimiento(
   if (factura) {
     return {
       ok: false,
-      error: "Este movimiento tiene factura emitida — lo que está en la factura no se puede editar. Emití una nota de crédito.",
+      error:
+        "Este movimiento tiene factura emitida — lo que está en la factura no se puede editar. Emití una nota de crédito.",
     };
   }
 
   const oldTipo = mov.tipo as TipoManual;
-  if (!EDITABLES_CON_RECALCULO.has(oldTipo) || !EDITABLES_CON_RECALCULO.has(input.tipo)) {
+  if (
+    !EDITABLES_CON_RECALCULO.has(oldTipo) ||
+    !EDITABLES_CON_RECALCULO.has(input.tipo)
+  ) {
     return {
       ok: false,
-      error: "Este tipo de movimiento (consignación) todavía no se edita acá — anulalo y cargá uno nuevo.",
+      error:
+        "Este tipo de movimiento (consignación) todavía no se edita acá — anulalo y cargá uno nuevo.",
     };
   }
   if ((input.tipo === "ajuste") !== (oldTipo === "ajuste")) {
-    return { ok: false, error: "No se puede convertir un ajuste en otro tipo de movimiento (ni al revés)." };
+    return {
+      ok: false,
+      error:
+        "No se puede convertir un ajuste en otro tipo de movimiento (ni al revés).",
+    };
   }
 
   const regla: Regla = reglaDe(input.tipo);
@@ -674,16 +796,25 @@ export async function editarMovimiento(
   if (regla.pideMedioPago && !input.medioPago) {
     return { ok: false, error: "La venta requiere un medio de pago." };
   }
-  if (!input.items.length) return { ok: false, error: "Agregá al menos un ítem." };
+  if (!input.items.length)
+    return { ok: false, error: "Agregá al menos un ítem." };
   for (const it of input.items) {
     if (input.tipo === "ajuste") {
-      if (it.cantidad === 0) return { ok: false, error: "La cantidad del ajuste no puede ser 0." };
+      if (it.cantidad === 0)
+        return { ok: false, error: "La cantidad del ajuste no puede ser 0." };
     } else if (it.cantidad <= 0) {
       return { ok: false, error: "Las cantidades deben ser mayores a 0." };
     }
   }
-  if (input.tipo === "ajuste" && input.items.some((i) => i.cantidad > 0) && !input.loteId) {
-    return { ok: false, error: "Un ajuste que suma stock necesita indicar el lote." };
+  if (
+    input.tipo === "ajuste" &&
+    input.items.some((i) => i.cantidad > 0) &&
+    !input.loteId
+  ) {
+    return {
+      ok: false,
+      error: "Un ajuste que suma stock necesita indicar el lote.",
+    };
   }
 
   const antes = {
@@ -698,7 +829,9 @@ export async function editarMovimiento(
     const rev = await reversarEfectos(tx, id, oldTipo);
     if (!rev.ok) return rev;
 
-    await tx.delete(movimientoItems).where(eq(movimientoItems.movimientoId, id));
+    await tx
+      .delete(movimientoItems)
+      .where(eq(movimientoItems.movimientoId, id));
 
     await tx
       .update(movimientos)
@@ -710,7 +843,9 @@ export async function editarMovimiento(
         observaciones: input.observaciones || null,
         // Adenda v1.5: si deja de ser venta, no lleva estado; si pasa a serlo, nace pendiente
         // (una venta editable nunca tiene comprobante: conserva pendiente / sin comprobante).
-        estadoFacturacion: llevaFacturacion(input.tipo) ? (mov.estadoFacturacion ?? "pendiente") : null,
+        estadoFacturacion: llevaFacturacion(input.tipo)
+          ? (mov.estadoFacturacion ?? "pendiente")
+          : null,
       })
       .where(eq(movimientos.id, id));
 
@@ -720,19 +855,26 @@ export async function editarMovimiento(
         where: eq(productos.id, it.productoId),
         columns: { ppp: true, nombre: true, esInsumo: true },
       });
-      if (!prod || prod.esInsumo) return { ok: false as const, error: "Ítem con producto inválido." };
+      if (!prod || prod.esInsumo)
+        return { ok: false as const, error: "Ítem con producto inválido." };
       const ppp = Number(prod.ppp);
       const abs = Math.abs(it.cantidad);
       const tomasLote: { loteId: string; cantidad: number }[] = [];
 
-      if (regla.deposito === "resta" || (regla.deposito === "ajuste" && it.cantidad < 0)) {
+      if (
+        regla.deposito === "resta" ||
+        (regla.deposito === "ajuste" && it.cantidad < 0)
+      ) {
         const disp = await tx.query.stockLotes.findMany({
           where: eq(stockLotes.productoId, it.productoId),
           with: { lote: { columns: { fecha: true } } },
         });
         disp.sort((a, b) => a.lote.fecha.localeCompare(b.lote.fecha));
         const { tomas, faltante } = tomarFifo(
-          disp.map((d) => ({ loteId: d.loteId, unidades: d.unidadesEnDeposito })),
+          disp.map((d) => ({
+            loteId: d.loteId,
+            unidades: d.unidadesEnDeposito,
+          })),
           abs,
         );
         if (faltante > 0) {
@@ -744,31 +886,60 @@ export async function editarMovimiento(
         for (const t of tomas) {
           await tx
             .update(stockLotes)
-            .set({ unidadesEnDeposito: sql`${stockLotes.unidadesEnDeposito} - ${t.cantidad}` })
-            .where(and(eq(stockLotes.productoId, it.productoId), eq(stockLotes.loteId, t.loteId)));
+            .set({
+              unidadesEnDeposito: sql`${stockLotes.unidadesEnDeposito} - ${t.cantidad}`,
+            })
+            .where(
+              and(
+                eq(stockLotes.productoId, it.productoId),
+                eq(stockLotes.loteId, t.loteId),
+              ),
+            );
           tomasLote.push(t);
         }
       } else if (regla.deposito === "ajuste" && it.cantidad > 0) {
         const existe = await tx
           .select({ u: stockLotes.unidadesEnDeposito })
           .from(stockLotes)
-          .where(and(eq(stockLotes.productoId, it.productoId), eq(stockLotes.loteId, input.loteId!)));
+          .where(
+            and(
+              eq(stockLotes.productoId, it.productoId),
+              eq(stockLotes.loteId, input.loteId!),
+            ),
+          );
         if (existe.length) {
           await tx
             .update(stockLotes)
-            .set({ unidadesEnDeposito: sql`${stockLotes.unidadesEnDeposito} + ${abs}` })
-            .where(and(eq(stockLotes.productoId, it.productoId), eq(stockLotes.loteId, input.loteId!)));
+            .set({
+              unidadesEnDeposito: sql`${stockLotes.unidadesEnDeposito} + ${abs}`,
+            })
+            .where(
+              and(
+                eq(stockLotes.productoId, it.productoId),
+                eq(stockLotes.loteId, input.loteId!),
+              ),
+            );
         } else {
           await tx
             .insert(stockLotes)
-            .values({ productoId: it.productoId, loteId: input.loteId!, unidadesEnDeposito: abs });
+            .values({
+              productoId: it.productoId,
+              loteId: input.loteId!,
+              unidadesEnDeposito: abs,
+            });
         }
         tomasLote.push({ loteId: input.loteId!, cantidad: abs });
       }
 
-      const p = completarPrecio({ precioNeto: it.precioNeto, precioBruto: it.precioBruto, ancla: it.precioAncla });
-      const ing = regla.impacto === "ingreso" ? renglonNeto({ cantidad: abs, ...p }) : 0;
-      if (regla.pidePrecio && input.medioPago === "credito") totalCredito += ing;
+      const p = completarPrecio({
+        precioNeto: it.precioNeto,
+        precioBruto: it.precioBruto,
+        ancla: it.precioAncla,
+      });
+      const ing =
+        regla.impacto === "ingreso" ? renglonNeto({ cantidad: abs, ...p }) : 0;
+      if (regla.pidePrecio && input.medioPago !== "efectivo")
+        totalCredito += ing;
       let costo = 0;
       if (regla.generaCosto) {
         if (
@@ -796,7 +967,9 @@ export async function editarMovimiento(
         .returning({ id: movimientoItems.id });
 
       for (const t of tomasLote) {
-        await tx.insert(movimientoItemLotes).values({ itemId: item.id, loteId: t.loteId, cantidad: t.cantidad });
+        await tx
+          .insert(movimientoItemLotes)
+          .values({ itemId: item.id, loteId: t.loteId, cantidad: t.cantidad });
       }
     }
 
@@ -853,9 +1026,12 @@ export async function editarCamposLibres(
   input: { medioPago?: string | null; observaciones?: string | null },
 ): Promise<ActionResult> {
   const user = await requireRole(["admin", "ventas"]);
-  const mov = await db.query.movimientos.findFirst({ where: eq(movimientos.id, id) });
+  const mov = await db.query.movimientos.findFirst({
+    where: eq(movimientos.id, id),
+  });
   if (!mov) return { ok: false, error: "No encontré el movimiento." };
-  if (mov.estado === "anulado") return { ok: false, error: "Este movimiento está anulado." };
+  if (mov.estado === "anulado")
+    return { ok: false, error: "Este movimiento está anulado." };
 
   await db
     .update(movimientos)
@@ -870,7 +1046,10 @@ export async function editarCamposLibres(
     accion: "editar",
     entidad: "movimiento",
     entidadId: id,
-    datos: { antes: { medioPago: mov.medioPago, observaciones: mov.observaciones }, despues: input },
+    datos: {
+      antes: { medioPago: mov.medioPago, observaciones: mov.observaciones },
+      despues: input,
+    },
   });
 
   revalidar();
@@ -889,15 +1068,25 @@ export async function reasignarLote(
 ): Promise<ActionResult> {
   const user = await requireRole(["admin"]);
 
-  const item = await db.query.movimientoItems.findFirst({ where: eq(movimientoItems.id, itemId) });
+  const item = await db.query.movimientoItems.findFirst({
+    where: eq(movimientoItems.id, itemId),
+  });
   if (!item) return { ok: false, error: "No encontré el ítem." };
 
   const tomas = await db
-    .select({ id: movimientoItemLotes.id, loteId: movimientoItemLotes.loteId, cantidad: movimientoItemLotes.cantidad })
+    .select({
+      id: movimientoItemLotes.id,
+      loteId: movimientoItemLotes.loteId,
+      cantidad: movimientoItemLotes.cantidad,
+    })
     .from(movimientoItemLotes)
     .where(eq(movimientoItemLotes.itemId, itemId));
   if (tomas.length !== 1) {
-    return { ok: false, error: "Este ítem tomó stock de varios lotes — no se puede reasignar desde acá." };
+    return {
+      ok: false,
+      error:
+        "Este ítem tomó stock de varios lotes — no se puede reasignar desde acá.",
+    };
   }
   const toma = tomas[0];
   if (toma.loteId === nuevoLoteId) return { ok: true, id: item.movimientoId };
@@ -906,29 +1095,54 @@ export async function reasignarLote(
     await db.transaction(async (tx) => {
       await tx
         .update(stockLotes)
-        .set({ unidadesEnDeposito: sql`${stockLotes.unidadesEnDeposito} + ${toma.cantidad}` })
-        .where(and(eq(stockLotes.productoId, item.productoId), eq(stockLotes.loteId, toma.loteId)));
+        .set({
+          unidadesEnDeposito: sql`${stockLotes.unidadesEnDeposito} + ${toma.cantidad}`,
+        })
+        .where(
+          and(
+            eq(stockLotes.productoId, item.productoId),
+            eq(stockLotes.loteId, toma.loteId),
+          ),
+        );
 
       const existe = await tx
         .select({ u: stockLotes.unidadesEnDeposito })
         .from(stockLotes)
-        .where(and(eq(stockLotes.productoId, item.productoId), eq(stockLotes.loteId, nuevoLoteId)));
+        .where(
+          and(
+            eq(stockLotes.productoId, item.productoId),
+            eq(stockLotes.loteId, nuevoLoteId),
+          ),
+        );
       if (existe.length) {
         if (existe[0].u < toma.cantidad) {
           throw new Error("No hay stock suficiente en el lote de destino.");
         }
         await tx
           .update(stockLotes)
-          .set({ unidadesEnDeposito: sql`${stockLotes.unidadesEnDeposito} - ${toma.cantidad}` })
-          .where(and(eq(stockLotes.productoId, item.productoId), eq(stockLotes.loteId, nuevoLoteId)));
+          .set({
+            unidadesEnDeposito: sql`${stockLotes.unidadesEnDeposito} - ${toma.cantidad}`,
+          })
+          .where(
+            and(
+              eq(stockLotes.productoId, item.productoId),
+              eq(stockLotes.loteId, nuevoLoteId),
+            ),
+          );
       } else {
         throw new Error("El lote de destino no tiene stock de este producto.");
       }
 
-      await tx.update(movimientoItemLotes).set({ loteId: nuevoLoteId }).where(eq(movimientoItemLotes.id, toma.id));
+      await tx
+        .update(movimientoItemLotes)
+        .set({ loteId: nuevoLoteId })
+        .where(eq(movimientoItemLotes.id, toma.id));
     });
   } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : "No se pudo reasignar el lote." };
+    return {
+      ok: false,
+      error: e instanceof Error ? e.message : "No se pudo reasignar el lote.",
+    };
   }
 
   await registrarAuditoria({
@@ -936,7 +1150,12 @@ export async function reasignarLote(
     accion: "editar",
     entidad: "movimiento",
     entidadId: item.movimientoId,
-    datos: { accion: "reasignar_lote", itemId, loteAnterior: toma.loteId, loteNuevo: nuevoLoteId },
+    datos: {
+      accion: "reasignar_lote",
+      itemId,
+      loteAnterior: toma.loteId,
+      loteNuevo: nuevoLoteId,
+    },
   });
 
   revalidar();

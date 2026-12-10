@@ -1,11 +1,6 @@
 import Link from "next/link";
 
-import {
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Table,
   TableBody,
@@ -24,8 +19,18 @@ import { fmtMoney, fmtNumber } from "@/lib/format";
 export const metadata = { title: "Reportes — Maitén" };
 
 const MESES = [
-  "enero", "febrero", "marzo", "abril", "mayo", "junio",
-  "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre",
+  "enero",
+  "febrero",
+  "marzo",
+  "abril",
+  "mayo",
+  "junio",
+  "julio",
+  "agosto",
+  "septiembre",
+  "octubre",
+  "noviembre",
+  "diciembre",
 ];
 const mesLargo = (ym: string) => {
   const [y, m] = ym.split("-").map(Number);
@@ -63,16 +68,36 @@ export default async function ReportesPage({
       ebit: a.ebit + m.ebit,
     }),
     {
-      unidades: 0, ingresos: 0, cmv: 0, bruto: 0, desvios: 0,
-      coBranding: 0, salidasNoVenta: 0, perdidaInsumos: 0, antesCostosFijos: 0,
-      costosFijos: 0, ebit: 0,
+      unidades: 0,
+      ingresos: 0,
+      cmv: 0,
+      bruto: 0,
+      desvios: 0,
+      coBranding: 0,
+      salidasNoVenta: 0,
+      perdidaInsumos: 0,
+      antesCostosFijos: 0,
+      costosFijos: 0,
+      ebit: 0,
     },
   );
 
   const tipoOrden = [
-    "produccion", "venta", "venta_consignacion", "consignacion",
-    "devolucion_consignacion", "canje", "presentacion", "regalo", "rotura",
-    "sorteo", "tester", "co_branding", "influencer", "prueba", "ajuste",
+    "produccion",
+    "venta",
+    "venta_consignacion",
+    "consignacion",
+    "devolucion_consignacion",
+    "canje",
+    "presentacion",
+    "regalo",
+    "rotura",
+    "sorteo",
+    "tester",
+    "co_branding",
+    "influencer",
+    "prueba",
+    "ajuste",
   ];
   const porTipo = [...r.porTipo].sort(
     (a, b) => tipoOrden.indexOf(a.tipo) - tipoOrden.indexOf(b.tipo),
@@ -95,18 +120,22 @@ export default async function ReportesPage({
 
   const cascada: [string, number, boolean?][] = [
     ["Resultado bruto", actual.bruto, true],
-    ["− Costos de canal (pendiente)", 0],
     ["± Desvíos de producción", actual.desvios],
     ["− Co-branding (a costo)", -actual.coBranding],
     ["− Salidas no-venta a costo", -actual.salidasNoVenta],
     ["− Pérdida por insumos", -actual.perdidaInsumos],
     ["RESULTADO ANTES DE COSTOS FIJOS", actual.antesCostosFijos, true],
-    ["− Costos fijos del mes", -actual.costosFijos],
+    ["− Gastos reales devengados", -actual.costosFijos],
     ["RESULTADO (EBIT)", actual.ebit, true],
   ];
 
   return (
     <div className="mx-auto max-w-6xl space-y-5">
+      <div className="rounded-xl border bg-card p-4 text-sm">
+        Presupuesto de costos fijos: {fmtMoney(r.presupuesto)} · Gastos sin
+        comprobante: {fmtMoney(r.sinRespaldoFiscal)} · Otros ingresos y notas:{" "}
+        {fmtMoney(r.otrosIngresos)}
+      </div>
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold">Reporte económico</h1>
@@ -194,9 +223,7 @@ export default async function ReportesPage({
                       {fmtNumber(p.stock)}
                     </TableCell>
                     <TableCell className="text-right tabular-nums">
-                      {p.mesesStock != null
-                        ? p.mesesStock.toFixed(1)
-                        : "—"}
+                      {p.mesesStock != null ? p.mesesStock.toFixed(1) : "—"}
                     </TableCell>
                     <TableCell className="text-right tabular-nums">
                       {pct(p.pctConsumido)}
@@ -285,7 +312,7 @@ export default async function ReportesPage({
             </Table>
             {r.costosFijosPorCategoria.length > 0 ? (
               <p className="p-3 text-xs text-muted-foreground">
-                Costos fijos del mes por categoría:{" "}
+                Presupuesto por categoría (comparación, no gasto contable):{" "}
                 {r.costosFijosPorCategoria
                   .map(
                     (c) =>
@@ -328,18 +355,58 @@ export default async function ReportesPage({
               <TableBody>
                 {(
                   [
-                    ["Unidades vendidas", (m) => fmtNumber(m.unidades), total.unidades && fmtNumber(total.unidades)],
-                    ["Ingresos", (m) => fmtMoney(m.ingresos), fmtMoney(total.ingresos)],
+                    [
+                      "Unidades vendidas",
+                      (m) => fmtNumber(m.unidades),
+                      total.unidades && fmtNumber(total.unidades),
+                    ],
+                    [
+                      "Ingresos",
+                      (m) => fmtMoney(m.ingresos),
+                      fmtMoney(total.ingresos),
+                    ],
                     ["CMV", (m) => fmtMoney(m.cmv), fmtMoney(total.cmv)],
-                    ["Resultado bruto", (m) => fmtMoney(m.bruto), fmtMoney(total.bruto)],
-                    ["± Desvíos producción", (m) => fmtMoney(m.desvios), fmtMoney(total.desvios)],
-                    ["− Co-branding", (m) => fmtMoney(-m.coBranding), fmtMoney(-total.coBranding)],
-                    ["− Salidas no-venta", (m) => fmtMoney(-m.salidasNoVenta), fmtMoney(-total.salidasNoVenta)],
-                    ["− Pérdida insumos", (m) => fmtMoney(-m.perdidaInsumos), fmtMoney(-total.perdidaInsumos)],
-                    ["ANTES DE COSTOS FIJOS", (m) => fmtMoney(m.antesCostosFijos), fmtMoney(total.antesCostosFijos)],
-                    ["− Costos fijos", (m) => fmtMoney(-m.costosFijos), fmtMoney(-total.costosFijos)],
+                    [
+                      "Resultado bruto",
+                      (m) => fmtMoney(m.bruto),
+                      fmtMoney(total.bruto),
+                    ],
+                    [
+                      "± Desvíos producción",
+                      (m) => fmtMoney(m.desvios),
+                      fmtMoney(total.desvios),
+                    ],
+                    [
+                      "− Co-branding",
+                      (m) => fmtMoney(-m.coBranding),
+                      fmtMoney(-total.coBranding),
+                    ],
+                    [
+                      "− Salidas no-venta",
+                      (m) => fmtMoney(-m.salidasNoVenta),
+                      fmtMoney(-total.salidasNoVenta),
+                    ],
+                    [
+                      "− Pérdida insumos",
+                      (m) => fmtMoney(-m.perdidaInsumos),
+                      fmtMoney(-total.perdidaInsumos),
+                    ],
+                    [
+                      "ANTES DE COSTOS FIJOS",
+                      (m) => fmtMoney(m.antesCostosFijos),
+                      fmtMoney(total.antesCostosFijos),
+                    ],
+                    [
+                      "− Gastos reales",
+                      (m) => fmtMoney(-m.costosFijos),
+                      fmtMoney(-total.costosFijos),
+                    ],
                     ["EBIT", (m) => fmtMoney(m.ebit), fmtMoney(total.ebit)],
-                  ] as [string, (m: (typeof r.meses)[number]) => string, string | number][]
+                  ] as [
+                    string,
+                    (m: (typeof r.meses)[number]) => string,
+                    string | number,
+                  ][]
                 ).map(([label, fn, tot], i, arr) => (
                   <TableRow key={label}>
                     <TableCell

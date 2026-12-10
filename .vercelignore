@@ -1,0 +1,16 @@
+﻿.git
+.next
+node_modules
+.env*
+/backups/
+/tests/
+/extracto/
+/*.pdf
+/*.jpeg
+/*.html
+/ADENDA*.md
+/BENCHMARK*.md
+/GRILLAS*.md
+/LEGALES*.md
+/MONOTRIBUTO*.md
+/LEEME.md

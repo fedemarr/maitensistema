@@ -4,7 +4,7 @@ import { eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 
 import { db } from "@/db";
-import { costosFijos } from "@/db/schema";
+import { costosFijos, rubros } from "@/db/schema";
 import { registrarAuditoria } from "@/lib/audit";
 import { requireRole } from "@/lib/auth";
 import { round2 } from "@/lib/stock";
@@ -16,8 +16,7 @@ import {
 } from "./schema";
 
 export type ActionResult =
-  | { ok: true; id: string }
-  | { ok: false; error: string };
+  { ok: true; id: string } | { ok: false; error: string };
 
 const revalidar = () => {
   revalidatePath("/costos-fijos");
@@ -45,9 +44,14 @@ export async function crearCostoFijo(
   }
   const data = parsed.data;
 
+  const rubro = await db.query.rubros.findFirst({
+    where: eq(rubros.id, data.rubroId),
+  });
+  if (!rubro?.activo) return { ok: false, error: "Elegí un rubro activo." };
   const [row] = await db
     .insert(costosFijos)
     .values({
+      rubroId: data.rubroId,
       concepto: data.concepto,
       categoria: data.categoria,
       montoMensual: String(round2(data.montoMensual)),
@@ -101,6 +105,7 @@ export async function nuevaVersionCostoFijo(
     const [row] = await tx
       .insert(costosFijos)
       .values({
+        rubroId: anterior.rubroId,
         concepto: anterior.concepto,
         categoria: data.categoria,
         montoMensual: String(round2(data.montoMensual)),

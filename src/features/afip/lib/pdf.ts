@@ -3,7 +3,13 @@ import "server-only";
 import PDFDocument from "pdfkit";
 import QRCode from "qrcode";
 
-import { discriminaIva, precioUnitario, renglonBruto, renglonNeto, round2 } from "../importes";
+import {
+  discriminaIva,
+  precioUnitario,
+  renglonBruto,
+  renglonNeto,
+  round2,
+} from "../importes";
 import type { FacturaCompleta } from "../queries";
 
 /** Datos fijos del emisor (Maitén Pets). No cambian; no hace falta env var. */
@@ -55,7 +61,13 @@ async function qrDataUrl(f: FacturaCompleta): Promise<string> {
   return QRCode.toDataURL(url, { margin: 1, width: 200 });
 }
 
-type Renglon = { codigo: string; producto: string; cantidad: number; unit: number; subtotal: number };
+type Renglon = {
+  codigo: string;
+  producto: string;
+  cantidad: number;
+  unit: number;
+  subtotal: number;
+};
 
 /** Renglones según el tipo (adenda v1.7 §3): B/C con IVA incluido, A en neto. */
 function renglones(f: FacturaCompleta, conIvaDiscriminado: boolean): Renglon[] {
@@ -74,7 +86,15 @@ function renglones(f: FacturaCompleta, conIvaDiscriminado: boolean): Renglon[] {
     const ref = f.asociado
       ? `${f.asociado.tipoComprobante} ${String(f.asociado.puntoVenta).padStart(5, "0")}-${String(f.asociado.numero).padStart(8, "0")}`
       : "";
-    return [{ codigo: "", producto: `Ajuste s/ ${ref}${f.motivo ? ` · ${f.motivo}` : ""}`, cantidad: 1, unit: base, subtotal: base }];
+    return [
+      {
+        codigo: "",
+        producto: `Ajuste s/ ${ref}${f.motivo ? ` · ${f.motivo}` : ""}`,
+        cantidad: 1,
+        unit: base,
+        subtotal: base,
+      },
+    ];
   }
   return rs;
 }
@@ -85,10 +105,12 @@ function renglones(f: FacturaCompleta, conIvaDiscriminado: boolean): Renglon[] {
  * forma de mostrar el IVA. Sin logo de ARCA (no es obligatorio).
  */
 export async function pdfFactura(f: FacturaCompleta): Promise<Buffer> {
-  const doc = new PDFDocument({ size: "A4", margin: 20 });
+  const doc = new PDFDocument({ size: "A4", margin: 20, bufferPages: true });
   const chunks: Buffer[] = [];
   doc.on("data", (c) => chunks.push(c));
-  const done = new Promise<Buffer>((resolve) => doc.on("end", () => resolve(Buffer.concat(chunks))));
+  const done = new Promise<Buffer>((resolve) =>
+    doc.on("end", () => resolve(Buffer.concat(chunks))),
+  );
 
   const X = 20;
   const W = doc.page.width - 40; // 555
@@ -96,62 +118,138 @@ export async function pdfFactura(f: FacturaCompleta): Promise<Buffer> {
   const esNc = f.tipoComprobante.startsWith("NC");
   const letra = f.tipoComprobante.slice(-1); // "A" | "B" | "C"
   const conIvaDiscriminado = discriminaIva(f.tipoComprobante);
-  const titulo = esNc ? "NOTA DE CRÉDITO" : "FACTURA";
+  const titulo = esNc
+    ? "NOTA DE CRÉDITO"
+    : f.tipoComprobante.startsWith("ND")
+      ? "NOTA DE DÉBITO"
+      : "FACTURA";
   doc.lineWidth(0.8);
+  if (f.origen === "borrador")
+    doc
+      .fontSize(12)
+      .fillColor("red")
+      .text("BORRADOR · SIN VALIDEZ FISCAL", 20, 5)
+      .fillColor("black");
 
-  const label = (t: string, v: string, x: number, y: number, opts: { width?: number; boldValue?: boolean } = {}) => {
-    doc.font("Helvetica-Bold").fontSize(8).text(`${t} `, x, y, { continued: true, width: opts.width });
+  const label = (
+    t: string,
+    v: string,
+    x: number,
+    y: number,
+    opts: { width?: number; boldValue?: boolean } = {},
+  ) => {
+    doc
+      .font("Helvetica-Bold")
+      .fontSize(8)
+      .text(`${t} `, x, y, { continued: true, width: opts.width });
     doc.font(opts.boldValue ? "Helvetica-Bold" : "Helvetica").text(v);
   };
 
   // ── ORIGINAL ──
   doc.rect(X, 20, W, 24).stroke();
-  doc.font("Helvetica-Bold").fontSize(13).text("ORIGINAL", X, 26, { width: W, align: "center" });
+  doc
+    .font("Helvetica-Bold")
+    .fontSize(13)
+    .text("ORIGINAL", X, 26, { width: W, align: "center" });
 
   // ── Encabezado: emisor | letra | comprobante ──
   const hY = 44;
   const hH = 118;
   doc.rect(X, hY, W, hH).stroke();
-  doc.moveTo(mid, hY + 42).lineTo(mid, hY + hH).stroke();
+  doc
+    .moveTo(mid, hY + 42)
+    .lineTo(mid, hY + hH)
+    .stroke();
   doc.rect(mid - 22, hY, 44, 42).fillAndStroke("#ffffff", "#000000");
-  doc.fillColor("#000000").font("Helvetica-Bold").fontSize(24).text(letra, mid - 22, hY + 4, { width: 44, align: "center" });
-  doc.font("Helvetica-Bold").fontSize(6.5).text(`COD. ${String(f.codigoComprobante).padStart(3, "0")}`, mid - 22, hY + 31, {
-    width: 44,
-    align: "center",
+  doc
+    .fillColor("#000000")
+    .font("Helvetica-Bold")
+    .fontSize(24)
+    .text(letra, mid - 22, hY + 4, { width: 44, align: "center" });
+  doc
+    .font("Helvetica-Bold")
+    .fontSize(6.5)
+    .text(
+      `COD. ${String(f.codigoComprobante).padStart(3, "0")}`,
+      mid - 22,
+      hY + 31,
+      {
+        width: 44,
+        align: "center",
+      },
+    );
+
+  doc
+    .font("Helvetica-Bold")
+    .fontSize(12)
+    .text(EMISOR.nombreComercial, X + 10, hY + 18, {
+      width: W / 2 - 50,
+      align: "center",
+    });
+  label("Razón Social:", EMISOR.razonSocial, X + 8, hY + 52, {
+    width: W / 2 - 20,
+  });
+  label("Domicilio Comercial:", EMISOR.domicilio, X + 8, hY + 70, {
+    width: W / 2 - 20,
+  });
+  label("Condición frente al IVA:", EMISOR.condicionIva, X + 8, hY + 98, {
+    width: W / 2 - 20,
+    boldValue: true,
   });
 
-  doc.font("Helvetica-Bold").fontSize(12).text(EMISOR.nombreComercial, X + 10, hY + 18, { width: W / 2 - 50, align: "center" });
-  label("Razón Social:", EMISOR.razonSocial, X + 8, hY + 52, { width: W / 2 - 20 });
-  label("Domicilio Comercial:", EMISOR.domicilio, X + 8, hY + 70, { width: W / 2 - 20 });
-  label("Condición frente al IVA:", EMISOR.condicionIva, X + 8, hY + 98, { width: W / 2 - 20, boldValue: true });
-
   const rx = mid + 30;
-  doc.font("Helvetica-Bold").fontSize(esNc ? 16 : 20).text(titulo, rx, hY + 10);
-  label("Punto de Venta:", String(f.puntoVenta).padStart(5, "0"), rx, hY + 42, { boldValue: true });
-  label("Comp. Nro:", String(f.numero).padStart(8, "0"), rx + 120, hY + 42, { boldValue: true });
-  label("Fecha de Emisión:", fmtFechaCorta(f.fecha), rx, hY + 56, { boldValue: true });
+  doc
+    .font("Helvetica-Bold")
+    .fontSize(esNc ? 16 : 20)
+    .text(titulo, rx, hY + 10);
+  label("Punto de Venta:", String(f.puntoVenta).padStart(5, "0"), rx, hY + 42, {
+    boldValue: true,
+  });
+  label("Comp. Nro:", String(f.numero).padStart(8, "0"), rx + 120, hY + 42, {
+    boldValue: true,
+  });
+  label("Fecha de Emisión:", fmtFechaCorta(f.fecha), rx, hY + 56, {
+    boldValue: true,
+  });
   label("CUIT:", EMISOR.cuit, rx, hY + 78);
   label("Ingresos Brutos:", EMISOR.ingresosBrutos, rx, hY + 90);
-  label("Fecha de Inicio de Actividades:", EMISOR.inicioActividades, rx, hY + 102);
+  label(
+    "Fecha de Inicio de Actividades:",
+    EMISOR.inicioActividades,
+    rx,
+    hY + 102,
+  );
 
   // ── Receptor ──
   const rY = hY + hH + 4;
   const rH = 56;
   doc.rect(X, rY, W, rH).stroke();
-  const docLabel = f.docTipo === 80 ? "CUIT:" : f.docTipo === 96 ? "DNI:" : "Doc.:";
+  const docLabel =
+    f.docTipo === 80 ? "CUIT:" : f.docTipo === 96 ? "DNI:" : "Doc.:";
   label(docLabel, f.docTipo === 99 ? "—" : f.docNro, X + 6, rY + 6);
-  label("Apellido y Nombre / Razón Social:", (f.clienteNombre ?? "Consumidor Final").toUpperCase(), X + 200, rY + 6, {
-    width: W - 206,
-  });
+  label(
+    "Apellido y Nombre / Razón Social:",
+    (f.clienteNombre ?? "Consumidor Final").toUpperCase(),
+    X + 200,
+    rY + 6,
+    {
+      width: W - 206,
+    },
+  );
   label(
     "Condición frente al IVA:",
-    CONDICION_IVA_LABEL[f.clienteCondicionIva ?? "consumidor_final"] ?? "Consumidor Final",
+    CONDICION_IVA_LABEL[f.clienteCondicionIva ?? "consumidor_final"] ??
+      "Consumidor Final",
     X + 6,
     rY + 22,
   );
   // Domicilio del receptor: el fiscal congelado al emitir; si no hay, se omite (no se inventa).
-  if (f.clienteDomicilio) label("Domicilio:", f.clienteDomicilio, X + 270, rY + 22, { width: W - 276 });
-  if (f.condicionVenta) label("Condición de venta:", f.condicionVenta, X + 6, rY + 40);
+  if (f.clienteDomicilio)
+    label("Domicilio:", f.clienteDomicilio, X + 270, rY + 22, {
+      width: W - 276,
+    });
+  if (f.condicionVenta)
+    label("Condición de venta:", f.condicionVenta, X + 6, rY + 40);
   if (f.asociado) {
     label(
       "Comprobante asociado:",
@@ -175,15 +273,55 @@ export async function pdfFactura(f: FacturaCompleta): Promise<Buffer> {
   ];
   doc.rect(X, tY, W, 16).fillAndStroke("#d9d9d9", "#000000");
   doc.fillColor("#000000").font("Helvetica-Bold").fontSize(7.5);
-  for (const c of cols) doc.text(c.t, c.x + 3, tY + 5, { width: c.w - 6, align: c.a });
+  for (const c of cols)
+    doc.text(c.t, c.x + 3, tY + 5, { width: c.w - 6, align: c.a });
 
   let y = tY + 22;
+  const paginaDetalle = () => {
+    doc.addPage();
+    doc
+      .font("Helvetica-Bold")
+      .fontSize(10)
+      .text(
+        `${EMISOR.nombreComercial} · ${titulo} ${letra} · ${String(f.puntoVenta).padStart(5, "0")}-${String(f.numero).padStart(8, "0")}`,
+        X,
+        20,
+        { width: W },
+      );
+    doc.rect(X, 45, W, 16).fillAndStroke("#d9d9d9", "#000000");
+    doc.fillColor("#000000").font("Helvetica-Bold").fontSize(7.5);
+    for (const c of cols)
+      doc.text(c.t, c.x + 3, 50, { width: c.w - 6, align: c.a });
+    y = 68;
+  };
   doc.font("Helvetica").fontSize(7.5);
   for (const r of renglones(f, conIvaDiscriminado)) {
-    const vals = [r.codigo, r.producto, num(r.cantidad), "unidades", num(r.unit), "0,00", "0,00", num(r.subtotal)];
-    const alto = Math.max(doc.heightOfString(r.producto, { width: cols[1].w - 6 }), 10);
-    cols.forEach((c, i) => doc.text(vals[i], c.x + 3, y, { width: c.w - 6, align: c.a }));
+    const vals = [
+      r.codigo,
+      r.producto,
+      num(r.cantidad),
+      "unidades",
+      num(r.unit),
+      "0,00",
+      "0,00",
+      num(r.subtotal),
+    ];
+    const alto = Math.max(
+      doc.heightOfString(r.producto, { width: cols[1].w - 6 }),
+      10,
+    );
+    if (y + alto > 535) paginaDetalle();
+    doc.font("Helvetica").fontSize(7.5);
+    cols.forEach((c, i) =>
+      doc.text(vals[i], c.x + 3, y, { width: c.w - 6, align: c.a }),
+    );
     y += alto + 6;
+  }
+  if (f.motivo) {
+    if (y + doc.heightOfString(f.motivo, { width: W - 12 }) > 535)
+      paginaDetalle();
+    doc.fontSize(8).text(f.motivo, X + 6, y + 8, { width: W - 12 });
+    y = doc.y + 10;
   }
 
   // ── Totales (abajo a la derecha) ──
@@ -191,7 +329,10 @@ export async function pdfFactura(f: FacturaCompleta): Promise<Buffer> {
   const totH = 130;
   doc.rect(X, totY, W, totH).stroke();
   const filaTotal = (t: string, v: number, yy: number, bold = false) => {
-    doc.font("Helvetica-Bold").fontSize(bold ? 10 : 8.5).text(`${t} $`, X + 250, yy, { width: 200, align: "right" });
+    doc
+      .font("Helvetica-Bold")
+      .fontSize(bold ? 10 : 8.5)
+      .text(`${t} $`, X + 250, yy, { width: 200, align: "right" });
     doc.text(num(v), X + 455, yy, { width: W - 465, align: "right" });
   };
   let ty = totY + 12;
@@ -211,11 +352,28 @@ export async function pdfFactura(f: FacturaCompleta): Promise<Buffer> {
     filaTotal("Importe Total:", f.importeTotal, ty, true);
     // Ley 27.743: IVA contenido, en B y C.
     const lY = totY + 82;
-    doc.moveTo(X, lY).lineTo(X + W, lY).stroke();
-    doc.font("Helvetica-BoldOblique").fontSize(8).text("Régimen de Transparencia Fiscal al Consumidor (Ley 27.743)", X + 4, lY + 4, {
-      underline: true,
-    });
-    doc.font("Helvetica-Bold").fontSize(8.5).text("IVA Contenido: $", X + 100, lY + 22, { width: 110, align: "right" });
+    doc
+      .moveTo(X, lY)
+      .lineTo(X + W, lY)
+      .stroke();
+    doc
+      .font("Helvetica-BoldOblique")
+      .fontSize(8)
+      .text(
+        "Régimen de Transparencia Fiscal al Consumidor (Ley 27.743)",
+        X + 4,
+        lY + 4,
+        {
+          underline: true,
+        },
+      );
+    doc
+      .font("Helvetica-Bold")
+      .fontSize(8.5)
+      .text("IVA Contenido: $", X + 100, lY + 22, {
+        width: 110,
+        align: "right",
+      });
     doc.text(num(f.importeIva), X + 215, lY + 22, { width: 80, align: "left" });
   }
 
@@ -224,20 +382,52 @@ export async function pdfFactura(f: FacturaCompleta): Promise<Buffer> {
   if (f.cae && f.caeVencimiento) {
     const qr = await qrDataUrl(f);
     doc.image(qr, X + 4, pY, { width: 80 });
-    doc.font("Helvetica-BoldOblique").fontSize(9).text("Comprobante Autorizado", X + 100, pY + 40);
-    doc.font("Helvetica-BoldOblique").fontSize(6).text(
-      "Esta Agencia no se responsabiliza por los datos ingresados en el detalle de la operación",
-      X + 100,
-      pY + 56,
-    );
-    doc.font("Helvetica-Bold").fontSize(9).text("CAE N°:", X + 360, pY + 4, { width: 70, align: "right" });
+    doc
+      .font("Helvetica-BoldOblique")
+      .fontSize(9)
+      .text("Comprobante Autorizado", X + 100, pY + 40);
+    doc
+      .font("Helvetica-BoldOblique")
+      .fontSize(6)
+      .text(
+        "Esta Agencia no se responsabiliza por los datos ingresados en el detalle de la operación",
+        X + 100,
+        pY + 56,
+      );
+    doc
+      .font("Helvetica-Bold")
+      .fontSize(9)
+      .text("CAE N°:", X + 360, pY + 4, { width: 70, align: "right" });
     doc.font("Helvetica").text(f.cae, X + 434, pY + 4);
-    doc.font("Helvetica-Bold").text("Fecha de Vto. de CAE:", X + 300, pY + 18, { width: 130, align: "right" });
-    doc.font("Helvetica").text(fmtFechaCorta(f.caeVencimiento), X + 434, pY + 18);
+    doc.font("Helvetica-Bold").text("Fecha de Vto. de CAE:", X + 300, pY + 18, {
+      width: 130,
+      align: "right",
+    });
+    doc
+      .font("Helvetica")
+      .text(fmtFechaCorta(f.caeVencimiento), X + 434, pY + 18);
   } else {
-    doc.font("Helvetica").fontSize(9).text("Comprobante externo: emitido fuera del sistema, sin CAE propio.", X, pY);
+    doc
+      .font("Helvetica")
+      .fontSize(9)
+      .text(
+        f.origen === "borrador"
+          ? "BORRADOR · SIN VALIDEZ FISCAL"
+          : "Comprobante externo: emitido fuera del sistema, sin CAE propio.",
+        X,
+        pY,
+      );
   }
-  doc.font("Helvetica-Bold").fontSize(8).text("Pág. 1/1", X + 230, pY + 4);
+  const paginas = doc.bufferedPageRange();
+  for (let n = 0; n < paginas.count; n++) {
+    doc.switchToPage(paginas.start + n);
+    doc
+      .font("Helvetica-Bold")
+      .fontSize(8)
+      .text(`Pág. ${n + 1}/${paginas.count}`, X + 230, doc.page.height - 28, {
+        lineBreak: false,
+      });
+  }
 
   doc.end();
   return done;

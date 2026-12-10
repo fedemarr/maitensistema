@@ -1,48 +1,52 @@
 import "server-only";
+import { saldosPorTipo } from "@/features/cc/queries";
 
-import { and, asc, count, desc, eq, sql } from "drizzle-orm";
+import { and, count, desc, eq, sql } from "drizzle-orm";
 
 import { db } from "@/db";
-import { comprasInsumo, lotes, proveedores } from "@/db/schema";
-import { historialCc, saldoEntidad, saldosPorTipo } from "@/features/cc/queries";
+import { comprasInsumo, lotes, proveedores, rubros } from "@/db/schema";
+import { historialCc, saldoEntidad } from "@/features/cc/queries";
 
-export type ProveedorListItem = {
-  id: string;
-  nombre: string;
-  cuit: string | null;
-  email: string | null;
-  telefono: string | null;
-  activo: boolean;
-  saldoCc: number;
-};
-
-/** Lista de proveedores. */
-export async function listProveedores(
-  q?: string,
-): Promise<ProveedorListItem[]> {
-  const conditions = [];
-
-  if (q) {
-    conditions.push(sql`lower(${proveedores.nombre}) like ${`%${q.toLowerCase()}%`}`);
-  }
-
-  const rows = await db.query.proveedores.findMany({
-    where: conditions.length ? and(...conditions) : undefined,
-    orderBy: (p) => [asc(p.nombre)],
-    columns: {
-      id: true,
-      nombre: true,
-      cuit: true,
-      email: true,
-      telefono: true,
-      activo: true,
-    },
-  });
-
-  const saldoMap = await saldosPorTipo("proveedor");
-
-  return rows.map((r) => ({ ...r, saldoCc: saldoMap.get(r.id) ?? 0 }));
+export async function listProveedores(q?: string) {
+  const rows = await db
+    .select({ proveedor: proveedores, concepto: rubros.nombre })
+    .from(proveedores)
+    .leftJoin(rubros, eq(rubros.id, proveedores.rubroHabitualId))
+    .orderBy(proveedores.nombre);
+  const totales = await db.execute<{
+    id: string;
+    comprado: string;
+    saldo: string;
+    vencido: string;
+    proximo: string | null;
+  }>(
+    sql`select p.id,coalesce(sum(c.total) filter(where c.fecha_emision>=current_date-interval '12 months'),0)::text comprado,coalesce(sum(c.total-c.pagado),0)::text saldo,coalesce(sum(c.total-c.pagado) filter(where c.vencimiento<current_date),0)::text vencido,min(c.vencimiento) filter(where c.pagado<c.total)::text proximo from proveedores p left join comprobantes_proveedor c on c.proveedor_id=p.id and c.estado='confirmado' group by p.id`,
+  );
+  const saldos = await saldosPorTipo("proveedor");
+  return rows
+    .map(({ proveedor: p, concepto }) => {
+      const t = totales.find((t) => t.id === p.id);
+      return {
+        ...p,
+        concepto,
+        comprado: Number(t?.comprado ?? 0),
+        saldoCc: saldos.get(p.id) ?? 0,
+        vencido: Number(t?.vencido ?? 0),
+        proximo: t?.proximo ?? null,
+      };
+    })
+    .filter(
+      (p) =>
+        !q ||
+        [p.nombre, p.nombreFantasia, p.cuit, p.alias]
+          .join(" ")
+          .toLowerCase()
+          .includes(q.toLowerCase()),
+    );
 }
+export type ProveedorListItem = Awaited<
+  ReturnType<typeof listProveedores>
+>[number];
 
 export type Proveedor = NonNullable<Awaited<ReturnType<typeof getProveedor>>>;
 
