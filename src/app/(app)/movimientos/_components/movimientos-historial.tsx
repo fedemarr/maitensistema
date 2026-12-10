@@ -1,19 +1,19 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useMemo, useState, useTransition } from "react";
-import { toast } from "sonner";
+import { useMemo, useState } from "react";
 
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+  EncabezadoFiltro,
+  FiltrosActivos,
+  ordenar,
+  pasaFiltros,
+  type Columna,
+  type Filtro,
+  type Orden,
+} from "@/components/filtros-columna";
+import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
 import {
   Table,
   TableBody,
@@ -22,140 +22,233 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { reenviarFactura } from "@/features/afip/actions";
-import { FacturarDialog } from "@/features/afip/_components/facturar-dialog";
+import { ComprobanteCelda, type ComprobanteInfo } from "@/features/afip/_components/comprobante-celda";
+import { ESTADO_FACTURACION_LABEL, numeroComprobante } from "@/features/afip/schema";
 import type { MovimientoRow } from "@/features/movimientos/queries";
-import { TIPO_LABEL } from "@/features/movimientos/schema";
-import { fmtDate, fmtDateHora, fmtMoney, fmtNumber } from "@/lib/format";
+import { IVA, MEDIO_PAGO_LABEL, TIPO_LABEL, type MedioPago } from "@/features/movimientos/schema";
+import { cn } from "@/lib/utils";
+import { fmtDate, fmtMoney, fmtNumber } from "@/lib/format";
 
 const ENTRA = new Set(["produccion", "devolucion_consignacion"]);
-const FACTURABLE = new Set(["venta", "venta_consignacion"]);
 const ESTADO_LABEL: Record<string, string> = {
   anulado: "Anulado",
   con_nc_total: "Con NC",
 };
 
-export function MovimientosHistorial({ rows }: { rows: MovimientoRow[] }) {
-  const router = useRouter();
-  const [tipo, setTipo] = useState("todos");
-  const [prod, setProd] = useState("todos");
-  const [pendingId, setPendingId] = useState<string | null>(null);
-  const [, startTransition] = useTransition();
+export type FiltroRapido = "todos" | "pendientes" | "facturadas" | "sin";
 
-  function reenviar(facturaId: string) {
-    setPendingId(facturaId);
-    startTransition(async () => {
-      const res = await reenviarFactura(facturaId);
-      setPendingId(null);
-      if (!res.ok) toast.error(res.error);
-      else toast.success("Factura reenviada por mail.");
-      router.refresh();
-    });
-  }
+const comprobanteTxt = (r: MovimientoRow) =>
+  r.facturaTipo && r.facturaPuntoVenta != null && r.facturaNumero != null
+    ? numeroComprobante(r.facturaTipo, r.facturaPuntoVenta, r.facturaNumero)
+    : "";
+const conIva = (r: MovimientoRow) => (r.estadoFacturacion ? Number(r.ingresoNeto) * IVA : 0);
+const estadoTxt = (r: MovimientoRow) => (r.estadoFacturacion ? ESTADO_FACTURACION_LABEL[r.estadoFacturacion] : "No aplica");
 
-  const productos = useMemo(
-    () => [...new Set(rows.map((r) => r.producto))].sort(),
+const COLS: Columna<MovimientoRow>[] = [
+  { key: "fecha", label: "Fecha", type: "date", get: (r) => r.fecha },
+  { key: "producto", label: "Producto", type: "list", get: (r) => r.producto },
+  { key: "tipo", label: "Tipo", type: "list", get: (r) => TIPO_LABEL[r.tipo] ?? r.tipo },
+  { key: "cliente", label: "Cliente / destino", type: "text", get: (r) => r.cliente ?? "" },
+  { key: "lotes", label: "Lote", type: "text", get: (r) => r.lotes },
+  { key: "cantidad", label: "Unid.", type: "num", align: "right", get: (r) => r.cantidad },
+  { key: "ingreso", label: "Ingreso", type: "num", align: "right", get: (r) => Number(r.ingresoNeto) },
+  { key: "conIva", label: "Con IVA", type: "num", align: "right", get: conIva },
+  { key: "costo", label: "Costo", type: "num", align: "right", get: (r) => Number(r.costo) },
+  { key: "comprobante", label: "Comprobante", type: "list", get: estadoTxt },
+];
+const ORDEN_DEFAULT: Orden = { key: "fecha", dir: -1 };
+
+function pasaRapido(r: MovimientoRow, q: FiltroRapido) {
+  if (q === "pendientes") return r.estadoFacturacion === "pendiente" && r.estado === "vigente";
+  if (q === "facturadas") return r.estadoFacturacion === "sistema" || r.estadoFacturacion === "externa";
+  if (q === "sin") return r.estadoFacturacion === "sin_comprobante";
+  return true;
+}
+
+export function MovimientosHistorial({
+  rows,
+  puedeEscribir,
+  puntoVentaSistema,
+  filtroInicial = "todos",
+}: {
+  rows: MovimientoRow[];
+  puedeEscribir: boolean;
+  puntoVentaSistema: number;
+  filtroInicial?: FiltroRapido;
+}) {
+  const [rapido, setRapido] = useState<FiltroRapido>(filtroInicial);
+  const [q, setQ] = useState("");
+  const [filtros, setFiltros] = useState<Record<string, Filtro>>({});
+  const [orden, setOrden] = useState<Orden>(ORDEN_DEFAULT);
+
+  // Una venta con varios ítems es UN comprobante: se cuenta una vez.
+  const pendientes = useMemo(
+    () => new Set(rows.filter((r) => pasaRapido(r, "pendientes")).map((r) => r.movimientoId)).size,
     [rows],
   );
+  const detallePorMov = useMemo(() => {
+    const m = new Map<string, string[]>();
+    for (const r of rows) {
+      if (!m.has(r.movimientoId)) m.set(r.movimientoId, []);
+      m.get(r.movimientoId)!.push(`${Math.abs(r.cantidad)} × ${r.producto}`);
+    }
+    return m;
+  }, [rows]);
 
-  const filtrados = rows.filter((r) => {
-    if (tipo !== "todos" && r.tipo !== tipo) return false;
-    if (prod !== "todos" && r.producto !== prod) return false;
-    return true;
-  });
+  const base = rows.filter((r) => pasaRapido(r, rapido));
+  const texto = q.trim().toLowerCase();
+  const visibles = ordenar(
+    base
+      .filter((r) => pasaFiltros(r, COLS, filtros))
+      .filter(
+        (r) =>
+          !texto ||
+          [r.cliente, r.producto, TIPO_LABEL[r.tipo], comprobanteTxt(r), r.lotes]
+            .join(" ")
+            .toLowerCase()
+            .includes(texto),
+      ),
+    COLS,
+    orden,
+  );
+  // Las filas de una misma venta van juntas: el comprobante se muestra en la primera.
+  const primeraDeMov = new Set<string>();
+
+  const SEG: { k: FiltroRapido; label: string }[] = [
+    { k: "todos", label: "Todos" },
+    { k: "pendientes", label: `Pendientes de facturar${pendientes ? ` (${pendientes})` : ""}` },
+    { k: "facturadas", label: "Facturadas" },
+    { k: "sin", label: "Sin comprobante" },
+  ];
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap gap-2">
-        <Select
-          items={[
-            { label: "Todos los tipos", value: "todos" },
-            ...Object.entries(TIPO_LABEL).map(([v, l]) => ({
-              label: l,
-              value: v,
-            })),
-          ]}
-          value={tipo}
-          onValueChange={(v) => setTipo(v ?? "todos")}
-        >
-          <SelectTrigger className="w-56">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="todos">Todos los tipos</SelectItem>
-            {Object.entries(TIPO_LABEL).map(([v, l]) => (
-              <SelectItem key={v} value={v}>
-                {l}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <Select
-          items={[
-            { label: "Todos los productos", value: "todos" },
-            ...productos.map((p) => ({ label: p, value: p })),
-          ]}
-          value={prod}
-          onValueChange={(v) => setProd(v ?? "todos")}
-        >
-          <SelectTrigger className="w-56">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="todos">Todos los productos</SelectItem>
-            {productos.map((p) => (
-              <SelectItem key={p} value={p}>
-                {p}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="inline-flex overflow-hidden rounded-lg border bg-background text-xs">
+          {SEG.map((s) => (
+            <button
+              key={s.k}
+              type="button"
+              onClick={() => setRapido(s.k)}
+              className={cn(
+                "border-r px-3 py-1.5 last:border-r-0",
+                rapido === s.k ? "bg-primary font-semibold text-primary-foreground" : "text-muted-foreground hover:bg-muted",
+              )}
+            >
+              {s.label}
+            </button>
+          ))}
+        </div>
+        <Input
+          className="w-72"
+          placeholder="Buscar cliente, producto o N.º de comprobante…"
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+        />
+        <span className="text-xs text-muted-foreground">
+          {visibles.length} de {rows.length} filas
+        </span>
       </div>
+
+      <FiltrosActivos
+        cols={COLS}
+        filtros={filtros}
+        orden={orden}
+        ordenDefault={ORDEN_DEFAULT}
+        onQuitar={(k) =>
+          setFiltros((f) => {
+            const n = { ...f };
+            delete n[k];
+            return n;
+          })
+        }
+        onLimpiarTodo={() => {
+          setFiltros({});
+          setOrden(ORDEN_DEFAULT);
+        }}
+      />
+
+      <p className="text-xs text-muted-foreground">
+        Ingreso en neto (sin IVA); &ldquo;Con IVA&rdquo; es lo que paga el cliente. Presentación, Consignación,
+        Tester y Ajuste no llevan comprobante (—). El ▾ de la columna Comprobante cambia el estado; todo cambio queda
+        en la auditoría.
+      </p>
 
       <div className="overflow-x-auto rounded-lg border">
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead>Fecha</TableHead>
-              <TableHead>Producto</TableHead>
-              <TableHead>Tipo</TableHead>
-              <TableHead>Cliente / destino</TableHead>
-              <TableHead>Lote</TableHead>
-              <TableHead className="text-right">Unidades</TableHead>
-              <TableHead className="text-right">Ingreso</TableHead>
-              <TableHead className="text-right">Costo</TableHead>
-              <TableHead>Comprobante</TableHead>
+              {COLS.map((col) => (
+                <TableHead key={col.key} className={col.align === "right" ? "text-right" : undefined}>
+                  <EncabezadoFiltro
+                    col={col}
+                    rows={base}
+                    filtro={filtros[col.key]}
+                    orden={orden}
+                    onOrden={setOrden}
+                    onFiltro={(f) =>
+                      setFiltros((prev) => {
+                        const n = { ...prev };
+                        if (f) n[col.key] = f;
+                        else delete n[col.key];
+                        return n;
+                      })
+                    }
+                  />
+                </TableHead>
+              ))}
               <TableHead></TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
-            {filtrados.length === 0 ? (
+            {visibles.length === 0 ? (
               <TableRow>
-                <TableCell
-                  colSpan={10}
-                  className="py-8 text-center text-sm text-muted-foreground"
-                >
+                <TableCell colSpan={COLS.length + 1} className="py-8 text-center text-sm text-muted-foreground">
                   Sin movimientos.
                 </TableCell>
               </TableRow>
             ) : (
-              filtrados.map((r) => {
+              visibles.map((r) => {
                 const entra = ENTRA.has(r.tipo);
-                const neutro =
-                  r.tipo === "consignacion" ||
-                  r.tipo === "devolucion_consignacion";
+                const neutro = r.tipo === "consignacion" || r.tipo === "devolucion_consignacion";
                 const anulado = r.estado !== "vigente";
+                const esVenta = Boolean(r.estadoFacturacion);
+                const mostrarComprobante = !primeraDeMov.has(r.movimientoId);
+                primeraDeMov.add(r.movimientoId);
+                const info: ComprobanteInfo = {
+                  movimientoId: r.movimientoId,
+                  estado: r.estado,
+                  estadoFacturacion: r.estadoFacturacion,
+                  cliente: r.cliente,
+                  clienteCondicionIva: r.clienteCondicionIva,
+                  detalle: detallePorMov.get(r.movimientoId)?.join(", "),
+                  facturacionPor: r.facturacionPor,
+                  facturacionEn: r.facturacionEn,
+                  factura: r.facturaId
+                    ? {
+                        id: r.facturaId,
+                        tipo: r.facturaTipo ?? "",
+                        puntoVenta: r.facturaPuntoVenta ?? 0,
+                        numero: r.facturaNumero ?? 0,
+                        origen: r.facturaOrigen ?? "sistema",
+                        conPdf: r.facturaConPdf,
+                        fechaEmision: null,
+                        enviada: r.facturaEnviada,
+                        enviadoA: r.facturaEnviadoA,
+                        enviadaEn: r.facturaEnviadaEn,
+                        envioError: r.facturaEnvioError,
+                      }
+                    : null,
+                };
                 return (
                   <TableRow key={r.itemId} className={anulado ? "opacity-60" : undefined}>
-                    <TableCell className={anulado ? "line-through" : undefined}>
-                      {fmtDate(r.fecha)}
-                    </TableCell>
-                    <TableCell className={`font-medium ${anulado ? "line-through" : ""}`}>
+                    <TableCell className={cn("tabular-nums", anulado && "line-through")}>{fmtDate(r.fecha)}</TableCell>
+                    <TableCell className={cn("max-w-48 whitespace-normal font-medium", anulado && "line-through")}>
                       {r.producto}
                     </TableCell>
                     <TableCell>
                       <div className="flex flex-wrap items-center gap-1">
-                        <Badge variant="secondary">{TIPO_LABEL[r.tipo] ?? r.tipo}</Badge>
+                        <Badge variant={esVenta ? "default" : "secondary"}>{TIPO_LABEL[r.tipo] ?? r.tipo}</Badge>
                         {anulado ? (
                           <Badge variant="outline" className="text-[10px] text-destructive">
                             {ESTADO_LABEL[r.estado] ?? r.estado}
@@ -166,12 +259,12 @@ export function MovimientosHistorial({ rows }: { rows: MovimientoRow[] }) {
                     <TableCell className="text-muted-foreground">
                       {r.cliente ?? "—"}
                       {r.medioPago ? (
-                        <span className="block text-[11px]">{r.medioPago}</span>
+                        <span className="block text-[11px]">
+                          {MEDIO_PAGO_LABEL[r.medioPago as MedioPago] ?? r.medioPago}
+                        </span>
                       ) : null}
                     </TableCell>
-                    <TableCell className="font-mono text-xs">
-                      {r.lotes}
-                    </TableCell>
+                    <TableCell className="font-mono text-xs">{r.lotes}</TableCell>
                     <TableCell className="text-right tabular-nums">
                       <span
                         className={
@@ -189,40 +282,21 @@ export function MovimientosHistorial({ rows }: { rows: MovimientoRow[] }) {
                     <TableCell className="text-right tabular-nums">
                       {Number(r.ingresoNeto) ? fmtMoney(r.ingresoNeto) : "—"}
                     </TableCell>
+                    <TableCell className="text-right tabular-nums text-muted-foreground">
+                      {conIva(r) ? fmtMoney(conIva(r)) : "—"}
+                    </TableCell>
                     <TableCell className="text-right tabular-nums">
                       {Number(r.costo) ? fmtMoney(r.costo) : "—"}
                     </TableCell>
                     <TableCell>
-                      {r.facturaId ? (
-                        <div className="flex flex-col gap-1">
-                          <a href={`/api/facturas/${r.facturaId}/pdf`} className="inline-block">
-                            <Badge
-                              variant="outline"
-                              className="font-mono text-[11px] hover:bg-muted"
-                            >
-                              {r.facturaTipo}{" "}
-                              {String(r.facturaPuntoVenta).padStart(5, "0")}-
-                              {String(r.facturaNumero).padStart(8, "0")} ↓
-                            </Badge>
-                          </a>
-                          <EstadoEnvio
-                            r={r}
-                            pending={pendingId === r.facturaId}
-                            onReenviar={() => reenviar(r.facturaId!)}
-                          />
-                        </div>
-                      ) : FACTURABLE.has(r.tipo) && !anulado ? (
-                        <FacturarDialog
-                          movimientoId={r.movimientoId}
-                          onEmitida={() => router.refresh()}
-                          trigger={
-                            <Button size="sm" variant="outline">
-                              Facturar
-                            </Button>
-                          }
+                      {mostrarComprobante ? (
+                        <ComprobanteCelda
+                          info={info}
+                          puedeEscribir={puedeEscribir}
+                          puntoVentaSistema={puntoVentaSistema}
                         />
                       ) : (
-                        <span className="text-muted-foreground">—</span>
+                        <span className="text-[11px] text-muted-foreground">misma venta</span>
                       )}
                     </TableCell>
                     <TableCell>
@@ -242,58 +316,5 @@ export function MovimientosHistorial({ rows }: { rows: MovimientoRow[] }) {
         </Table>
       </div>
     </div>
-  );
-}
-
-/** Estado de envío del comprobante, siempre visible (adenda v1.3 §9.2). */
-function EstadoEnvio({
-  r,
-  pending,
-  onReenviar,
-}: {
-  r: MovimientoRow;
-  pending: boolean;
-  onReenviar: () => void;
-}) {
-  if (r.facturaEnviada) {
-    return (
-      <div className="flex items-center gap-1.5">
-        <span className="text-[11px] text-muted-foreground">
-          Enviada{r.facturaEnviadoA ? ` · ${r.facturaEnviadoA}` : ""}
-          {r.facturaEnviadaEn ? ` · ${fmtDateHora(r.facturaEnviadaEn)}` : ""}
-        </span>
-        <Button
-          size="sm"
-          variant="ghost"
-          className="h-5 px-1 text-[10px]"
-          disabled={pending}
-          onClick={onReenviar}
-        >
-          {pending ? "…" : "reenviar"}
-        </Button>
-      </div>
-    );
-  }
-  if (r.facturaEnvioError?.includes("no tiene email")) {
-    return (
-      <span className="text-[11px] text-destructive">
-        Sin mail ·{" "}
-        <a href={`/clientes`} className="underline">
-          cargar en Clientes
-        </a>
-      </span>
-    );
-  }
-  return (
-    <Button
-      size="sm"
-      variant="ghost"
-      className="h-6 px-1.5 text-[11px] text-destructive"
-      disabled={pending}
-      onClick={onReenviar}
-      title={r.facturaEnvioError ?? undefined}
-    >
-      {pending ? "Enviando…" : "Error de envío · reintentar"}
-    </Button>
   );
 }

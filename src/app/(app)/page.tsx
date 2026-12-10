@@ -57,9 +57,9 @@ export default async function DashboardPage() {
     {
       k: "Ventas sin facturar",
       v: fmtNumber(r.ventasSinFacturar),
-      d: "para que no se pasen de días (fecha de factura ≠ fecha de venta)",
+      d: "pendientes de facturar: que no quede nada colgado a fin de mes",
       alerta: r.ventasSinFacturar > 0,
-      href: "/movimientos",
+      href: "/movimientos?fact=pendientes",
     },
     {
       k: "Facturas sin enviar",

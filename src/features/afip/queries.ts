@@ -12,6 +12,7 @@ import {
 } from "@/db/schema";
 import { domicilioFiscal, type CondicionIva } from "@/features/clientes/schema";
 import { round2 } from "@/lib/stock";
+import { TIPOS_ORIGINALES } from "./schema";
 
 const IVA = 1.21;
 
@@ -19,7 +20,6 @@ const IVA = 1.21;
 function mailFactura(c: { mailFacturacion: string | null; mailContacto: string | null }) {
   return c.mailFacturacion?.trim() || c.mailContacto?.trim() || null;
 }
-const TIPOS_ORIGINALES = ["A", "B"] as const;
 
 export type MovimientoParaFacturar = {
   movimientoId: string;
@@ -108,7 +108,7 @@ export async function facturaDeMovimiento(
   const row = await db.query.facturas.findFirst({
     where: and(
       eq(facturas.movimientoId, movimientoId),
-      inArray(facturas.tipoComprobante, TIPOS_ORIGINALES),
+      inArray(facturas.tipoComprobante, [...TIPOS_ORIGINALES]),
     ),
   });
   return row ?? null;
@@ -133,6 +133,8 @@ export async function saldoFactura(facturaId: string): Promise<number> {
 
 export type FacturaCompleta = {
   id: string;
+  origen: string;
+  pdfPath: string | null;
   movimientoId: string;
   puntoVenta: number;
   tipoComprobante: string;
@@ -194,6 +196,8 @@ export async function facturaCompleta(
 
   return {
     id: f.id,
+    origen: f.origen,
+    pdfPath: f.pdfPath,
     movimientoId: f.movimientoId,
     puntoVenta: f.puntoVenta,
     tipoComprobante: f.tipoComprobante,
@@ -206,7 +210,7 @@ export async function facturaCompleta(
     importeNeto: Number(f.importeNeto),
     importeIva: Number(f.importeIva),
     importeTotal: Number(f.importeTotal),
-    fecha: f.createdAt.toISOString().slice(0, 10),
+    fecha: f.fechaEmision ?? f.createdAt.toISOString().slice(0, 10),
     clienteNombre: (snapshot?.nombre as string | undefined) ?? cliente?.razonSocial ?? null,
     clienteEmail: cliente ? mailFactura(cliente) : null,
     clienteDomicilio:

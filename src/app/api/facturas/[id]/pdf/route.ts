@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 
-import { pdfFactura } from "@/features/afip/lib/pdf";
+import { pdfDeComprobante } from "@/features/afip/lib/pdf-comprobante";
 import { facturaCompleta } from "@/features/afip/queries";
 import { requireUser } from "@/lib/auth";
 
@@ -16,7 +16,8 @@ export async function GET(
   const f = await facturaCompleta(id);
   if (!f) return new NextResponse("Factura no encontrada.", { status: 404 });
 
-  const pdf = await pdfFactura(f);
+  const pdf = await pdfDeComprobante(f);
+  if (!pdf) return new NextResponse("Esta factura externa no tiene PDF adjunto.", { status: 404 });
   const nombre = `Factura_${f.tipoComprobante}_${String(f.puntoVenta).padStart(5, "0")}-${String(
     f.numero,
   ).padStart(8, "0")}.pdf`;

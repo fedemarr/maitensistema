@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
+import { puntoVentaSistema } from "@/features/afip/lib/estado";
 import { listLotes } from "@/features/insumos/queries";
 import {
   historialMovimiento,
@@ -43,6 +44,7 @@ export default async function MovimientoPage({
         clientes={clientes}
         lotes={lotes}
         rol={user.rol}
+        puntoVentaSistema={puntoVentaSistema()}
       />
     </div>
   );

@@ -5,7 +5,7 @@ import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { facturas } from "@/db/schema";
 import { facturaCompleta } from "../queries";
-import { pdfFactura } from "./pdf";
+import { pdfDeComprobante } from "./pdf-comprobante";
 
 const API_URL = "https://api.resend.com/emails";
 
@@ -31,7 +31,11 @@ export async function enviarFacturaPorMail(facturaId: string): Promise<Resultado
 
   let pdf: Buffer;
   try {
-    pdf = await pdfFactura(f);
+    const archivo = await pdfDeComprobante(f);
+    if (!archivo) {
+      return marcar(facturaId, { ok: false, error: "La factura externa no tiene PDF adjunto: no hay nada para enviar." });
+    }
+    pdf = archivo;
   } catch (e) {
     return marcar(facturaId, { ok: false, error: `No se pudo armar el PDF: ${msg(e)}` });
   }

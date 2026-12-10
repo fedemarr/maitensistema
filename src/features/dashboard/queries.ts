@@ -6,7 +6,6 @@ import { db } from "@/db";
 import {
   ccMovimientos,
   consignaciones,
-  facturas,
   movimientoItems,
   movimientos,
   productos,
@@ -74,21 +73,12 @@ export async function resumenInicio(): Promise<ResumenInicio> {
         ),
       ),
 
-    // Ventas vigentes sin ninguna factura todavía (adenda v1.3 §9.4).
+    // Ventas vigentes PENDIENTES de facturar (adenda v1.5 §3.5): las externas y las
+    // "sin comprobante" ya no cuentan — antes toda venta sin factura del sistema sumaba.
     db
-      .select({ n: sql<number>`count(distinct ${movimientos.id})::int` })
+      .select({ n: sql<number>`count(*)::int` })
       .from(movimientos)
-      .leftJoin(
-        facturas,
-        and(eq(facturas.movimientoId, movimientos.id), sql`${facturas.tipoComprobante} in ('A','B')`),
-      )
-      .where(
-        and(
-          sql`${movimientos.tipo} in ('venta', 'venta_consignacion')`,
-          eq(movimientos.estado, "vigente"),
-          sql`${facturas.id} is null`,
-        ),
-      ),
+      .where(and(eq(movimientos.estadoFacturacion, "pendiente"), eq(movimientos.estado, "vigente"))),
 
     facturasPendientesEnvio(),
   ]);

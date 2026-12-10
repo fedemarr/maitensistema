@@ -2,7 +2,6 @@ import "server-only";
 
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { and, eq, isNull, sql } from "drizzle-orm";
-import { after } from "next/server";
 
 import { db } from "@/db";
 import {
@@ -12,7 +11,6 @@ import {
   preciosVenta,
   productos,
 } from "@/db/schema";
-import { facturarYEnviarSeguro } from "@/features/afip/actions";
 import { crearMovimientoComo } from "@/features/movimientos/actions";
 import { registrarAuditoria } from "@/lib/audit";
 import { round2 } from "@/lib/stock";
@@ -193,12 +191,9 @@ export async function procesarPedido(orderId: number): Promise<Resultado> {
     datos: { origen: "tiendanube", pedido: order.number, sinMapear },
   });
 
-  // Facturar + enviar solo si el pedido mapeó completo: con líneas sin
-  // mapear, el importe no reflejaría lo que realmente pagó el cliente.
-  if (sinMapear.length === 0) {
-    const movimientoId = res.id;
-    after(() => facturarYEnviarSeguro(movimientoId));
-  }
+  // Adenda v1.5 §7: la venta de Tienda Nube entra PENDIENTE de facturar, como
+  // cualquier otra. Nunca se factura sola: la emite Nati con el botón (o la carga
+  // como externa si ya la hizo en ARCA). El contador de Inicio se la muestra.
 
   return { ok: true, estado: "creado" };
 }

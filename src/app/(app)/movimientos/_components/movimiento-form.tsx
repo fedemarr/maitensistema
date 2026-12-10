@@ -1,11 +1,19 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -16,7 +24,23 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
+import {
+  CamposExterna,
+  erroresLocales,
+  externaVacia,
+  type DatosExterna,
+} from "@/features/afip/_components/campos-externa";
+import { subirPdfExterna } from "@/features/afip/_components/subir-pdf";
+import { avisoTipoExterna, llevaFacturacion, tipoFacturaEsperado, type ComprobanteAlta } from "@/features/afip/schema";
+import {
+  CONDICION_IVA_LABEL,
+  fmtDoc,
+  TIPO_LABEL as CLIENTE_TIPO_LABEL,
+  tipoClienteEnum,
+  type CondicionIva,
+} from "@/features/clientes/schema";
 import { crearMovimiento } from "@/features/movimientos/actions";
+import type { ClienteActivo } from "@/features/movimientos/queries";
 import {
   IMPACTO_LABEL,
   MEDIO_PAGO_LABEL,
@@ -27,17 +51,18 @@ import {
   type MedioPago,
   type TipoManual,
 } from "@/features/movimientos/schema";
-import { TIPO_LABEL as CLIENTE_TIPO_LABEL, tipoClienteEnum } from "@/features/clientes/schema";
 import type { ProductoConPrecios } from "@/features/precios/queries";
 import { IVA, TIPOS_CLIENTE_MAYORISTA } from "@/features/precios/schema";
-import { fmtMoney } from "@/lib/format";
+import { fmtMoney, fmtNumber } from "@/lib/format";
+import { cn } from "@/lib/utils";
 
-type Prod = { id: string; nombre: string; ppp: string };
-type Cli = { id: string; nombre: string; tipo: string; condicionPago?: string };
+type Prod = { id: string; nombre: string; ppp: string; stock?: number };
+type Cli = Pick<ClienteActivo, "id" | "nombre" | "tipo"> & Partial<ClienteActivo>;
 type Lote = { id: string; nombre: string };
 
 const NUEVO_CLI = "__new__";
-const SIN_CLI = "__none__";
+/** Cliente genérico de la migración 0011 (D-37). */
+const CONSUMIDOR_FINAL = "Consumidor final";
 
 type CopiarDe = {
   tipo: TipoManual;
@@ -47,6 +72,24 @@ type CopiarDe = {
   items: { productoId: string; cantidad: string; precio: string }[];
 };
 
+const COMPROBANTE_OPCIONES: { k: ComprobanteAlta; titulo: string; sub: string }[] = [
+  {
+    k: "sistema",
+    titulo: "Facturar desde el sistema",
+    sub: "Queda pendiente; se emite después desde la lista, con confirmación (CAE, PDF y mail).",
+  },
+  {
+    k: "externa",
+    titulo: "Ya está facturada en ARCA",
+    sub: 'Se emitió por Comprobantes en línea: se carga el número y "Facturar" no aparece.',
+  },
+  {
+    k: "sin_comprobante",
+    titulo: "No lleva comprobante",
+    sub: "Suma en Reportes igual; en Finanzas no genera IVA débito. Se puede revertir.",
+  },
+];
+
 export function MovimientoForm({
   productos,
   clientes,
@@ -54,6 +97,7 @@ export function MovimientoForm({
   precios,
   pre,
   copiarDe,
+  puntoVentaSistema,
 }: {
   productos: Prod[];
   clientes: Cli[];
@@ -67,8 +111,10 @@ export function MovimientoForm({
   };
   /** Prefill completo desde un movimiento con NC total ("cargar corregido"). */
   copiarDe?: CopiarDe;
+  puntoVentaSistema: number;
 }) {
   const router = useRouter();
+  const listaId = useId();
   const [tipo, setTipo] = useState<TipoManual>(
     copiarDe?.tipo ??
       ((TIPOS_MANUAL as readonly string[]).includes(pre?.tipo ?? "")
@@ -76,16 +122,21 @@ export function MovimientoForm({
         : "venta"),
   );
   const regla = reglaDe(tipo);
+  const esVenta = llevaFacturacion(tipo);
+  const consumidorFinal = clientes.find((c) => c.razonSocial === CONSUMIDOR_FINAL || c.nombre === CONSUMIDOR_FINAL);
 
   const [fecha, setFecha] = useState(new Date().toISOString().slice(0, 10));
-  const [clienteId, setClienteId] = useState(copiarDe?.clienteId ?? pre?.clienteId ?? "");
+  const clienteInicial = copiarDe?.clienteId || pre?.clienteId || (esVenta ? (consumidorFinal?.id ?? "") : "");
+  const [clienteId, setClienteId] = useState(clienteInicial);
+  const [clienteTexto, setClienteTexto] = useState(clientes.find((c) => c.id === clienteInicial)?.nombre ?? "");
   const [nuevoNombre, setNuevoNombre] = useState("");
   const [nuevoTipo, setNuevoTipo] = useState<string>("particular");
-  const [medioPago, setMedioPago] = useState<MedioPago>(
-    (copiarDe?.medioPago as MedioPago) || "efectivo",
-  );
+  const [medioPago, setMedioPago] = useState<MedioPago>((copiarDe?.medioPago as MedioPago) || "efectivo");
   const [loteId, setLoteId] = useState("");
   const [obs, setObs] = useState(copiarDe?.observaciones ?? "");
+  const [comprobante, setComprobante] = useState<ComprobanteAlta>("sistema");
+  const [externa, setExterna] = useState<DatosExterna>(() => externaVacia());
+  const [confirmaTipo, setConfirmaTipo] = useState(false);
   const [items, setItems] = useState<
     {
       key: string;
@@ -112,11 +163,10 @@ export function MovimientoForm({
   );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [dialogo, setDialogo] = useState<null | { tipo: "errores"; errores: string[] } | { tipo: "cero" }>(null);
 
-  const pppById = useMemo(
-    () => new Map(productos.map((p) => [p.id, Number(p.ppp)])),
-    [productos],
-  );
+  const prodById = useMemo(() => new Map(productos.map((p) => [p.id, p])), [productos]);
+  const cli = clienteId && clienteId !== NUEVO_CLI ? clientes.find((c) => c.id === clienteId) : undefined;
 
   const precioMap = useMemo(
     () =>
@@ -156,28 +206,111 @@ export function MovimientoForm({
     );
   }
 
+  function elegirCliente(id: string) {
+    setClienteId(id);
+    if (!regla.pidePrecio) return;
+    const tipoCli = id === NUEVO_CLI ? nuevoTipo : (clientes.find((c) => c.id === id)?.tipo ?? null);
+    recalcularPreciosAuto((TIPOS_CLIENTE_MAYORISTA as readonly string[]).includes(tipoCli ?? ""));
+  }
+
+  /** Búsqueda por nombre de fantasía, razón social o CUIT (adenda v1.5 §4). */
+  function onClienteTexto(v: string) {
+    setClienteTexto(v);
+    const t = v.trim().toLowerCase();
+    const dig = t.replace(/\D/g, "");
+    const exacto =
+      clientes.find((c) => c.nombre.toLowerCase() === t) ??
+      clientes.find((c) => (c.razonSocial ?? "").toLowerCase() === t) ??
+      (dig.length >= 7 ? clientes.find((c) => (c.docNumero ?? "") === dig) : undefined);
+    if (exacto) elegirCliente(exacto.id);
+    else if (clienteId !== NUEVO_CLI) setClienteId("");
+  }
+
+  // Stock disponible en depósito (solo tipos que restan del depósito).
+  const restaDeposito = regla.deposito === "resta";
+  const faltantes = restaDeposito
+    ? items
+        .map((it) => {
+          const p = prodById.get(it.productoId);
+          const pedido = items
+            .filter((x) => x.productoId === it.productoId)
+            .reduce((a, x) => a + Math.abs(Number(x.cantidad) || 0), 0);
+          return p && p.stock != null && pedido > p.stock ? { p, pedido } : null;
+        })
+        .filter((x, i, arr) => x && arr.findIndex((y) => y?.p.id === x.p.id) === i)
+    : [];
+
   const resumen = useMemo(() => {
     let ing = 0;
     let costo = 0;
     for (const it of items) {
       const q = Math.abs(Number(it.cantidad) || 0);
-      const ppp = pppById.get(it.productoId) ?? 0;
+      const ppp = Number(prodById.get(it.productoId)?.ppp ?? 0);
       // El precio ya se carga neto (spec v1.2 §1.5); sin ÷ 1,21.
       if (regla.impacto === "ingreso") ing += q * (Number(it.precio) || 0);
       if (regla.generaCosto && regla.deposito !== "no") costo += q * ppp;
       if (regla.consig === "vender") costo += q * ppp;
     }
-    return { ing, costo, conIva: ing * IVA };
-  }, [items, pppById, regla]);
+    const ivaDebito = esVenta && comprobante !== "sin_comprobante" ? ing * (IVA - 1) : 0;
+    return { ing, costo, conIva: ing * IVA, ivaDebito, contribucion: ing - costo };
+  }, [items, prodById, regla, esVenta, comprobante]);
 
   function setItem(key: string, patch: Partial<(typeof items)[number]>) {
     setItems((is) => is.map((i) => (i.key === key ? { ...i, ...patch } : i)));
   }
 
-  async function onSubmit(e: React.FormEvent) {
+  const condIva = (cli?.condicionIva ?? "consumidor_final") as CondicionIva;
+  const tipoFact = tipoFacturaEsperado(cli?.condicionIva);
+  const riSinDomicilio = cli?.condicionIva === "responsable_inscripto" && !cli.tieneDomicilio;
+  const avisoExterna = cli ? avisoTipoExterna(externa.tipoComprobante, cli.condicionIva, cli.nombre) : null;
+
+  /** Validaciones al crear (§4): las que bloquean van a un diálogo "Revisá estos puntos". */
+  function validar(): string[] {
+    const e: string[] = [];
+    if (esVenta && !clienteId) e.push('Una venta necesita cliente. Si no está identificado, elegí "Consumidor final".');
+    if (clienteId === NUEVO_CLI && !nuevoNombre.trim()) e.push("Poné el nombre del cliente nuevo.");
+    if (!items.length || items.some((it) => tipo !== "ajuste" && !(Number(it.cantidad) > 0)))
+      e.push("Cada ítem necesita cantidad mayor a 0.");
+    for (const f of faltantes) if (f) e.push(`Stock insuficiente de ${f.p.nombre}: quedan ${fmtNumber(f.p.stock ?? 0)} u.`);
+    if (esVenta && comprobante === "externa") {
+      e.push(...erroresLocales(externa));
+      if (Number(externa.puntoVenta) === puntoVentaSistema)
+        e.push(`El punto de venta ${String(puntoVentaSistema).padStart(5, "0")} es el del sistema: revisá el número.`);
+      if (avisoExterna && !confirmaTipo) e.push(`${avisoExterna} Si es así, marcá "Es correcto igual".`);
+    }
+    return e;
+  }
+
+  function onSubmit(e: React.FormEvent) {
     e.preventDefault();
+    const errores = validar();
+    if (errores.length) {
+      setDialogo({ tipo: "errores", errores });
+      return;
+    }
+    if (esVenta && resumen.ing === 0) {
+      setDialogo({ tipo: "cero" });
+      return;
+    }
+    void crear();
+  }
+
+  async function crear() {
+    setDialogo(null);
     setSaving(true);
     setError(null);
+    let pdfPath: string | null = null;
+    if (esVenta && comprobante === "externa" && externa.pdf) {
+      try {
+        pdfPath = await subirPdfExterna(externa.pdf);
+      } catch (err) {
+        setSaving(false);
+        const m = err instanceof Error ? err.message : "No se pudo subir el PDF.";
+        setError(m);
+        toast.error(m);
+        return;
+      }
+    }
     const usarNuevo = clienteId === NUEVO_CLI;
     const res = await crearMovimiento({
       tipo,
@@ -198,6 +331,22 @@ export function MovimientoForm({
         cantidad: Number(i.cantidad || 0),
         precioNeto: regla.pidePrecio ? Number(i.precio || 0) : undefined,
       })),
+      ...(esVenta
+        ? {
+            comprobante,
+            externa:
+              comprobante === "externa"
+                ? {
+                    tipoComprobante: externa.tipoComprobante,
+                    puntoVenta: externa.puntoVenta,
+                    numero: externa.numero,
+                    fechaEmision: externa.fechaEmision,
+                    confirmaTipo,
+                    pdfPath,
+                  }
+                : undefined,
+          }
+        : {}),
     });
     setSaving(false);
     if (!res.ok) {
@@ -205,7 +354,15 @@ export function MovimientoForm({
       toast.error(res.error);
       return;
     }
-    toast.success("Movimiento creado.");
+    toast.success(
+      !esVenta
+        ? `${TIPO_LABEL[tipo]} registrada.`
+        : comprobante === "sistema"
+          ? 'Venta creada · pendiente de facturar (tocá "Facturar" cuando quieras emitirla).'
+          : comprobante === "externa"
+            ? "Venta creada con factura externa."
+            : "Venta creada sin comprobante.",
+    );
     router.push("/movimientos");
     router.refresh();
   }
@@ -221,8 +378,12 @@ export function MovimientoForm({
             items={TIPOS_MANUAL.map((t) => ({ label: TIPO_LABEL[t], value: t }))}
             value={tipo}
             onValueChange={(v) => {
-              setTipo((v as TipoManual) ?? "venta");
-              setClienteId("");
+              const nuevo = (v as TipoManual) ?? "venta";
+              setTipo(nuevo);
+              // Venta: default "Consumidor final" (D-37); el resto arranca sin cliente.
+              const def = llevaFacturacion(nuevo) && reglaDe(nuevo).tercero !== "ninguno" ? (consumidorFinal ?? null) : null;
+              setClienteId(def?.id ?? "");
+              setClienteTexto(def?.nombre ?? "");
             }}
           >
             <SelectTrigger className="w-full">
@@ -239,11 +400,7 @@ export function MovimientoForm({
         </div>
         <div className="grid gap-1.5">
           <Label className="text-xs">Fecha *</Label>
-          <Input
-            type="date"
-            value={fecha}
-            onChange={(e) => setFecha(e.target.value)}
-          />
+          <Input type="date" value={fecha} onChange={(e) => setFecha(e.target.value)} />
         </div>
         {regla.pideMedioPago ? (
           <div className="grid gap-1.5">
@@ -267,112 +424,144 @@ export function MovimientoForm({
                 ))}
               </SelectContent>
             </Select>
+            <span className="text-[11px] text-muted-foreground">
+              Con el módulo Cobranzas pasa a &ldquo;Cobrado ahora / Pendiente de cobro&rdquo;.
+            </span>
           </div>
         ) : null}
       </div>
 
-      {regla.pideMedioPago &&
-      medioPago === "credito" &&
-      clientes.find((c) => c.id === clienteId)?.condicionPago === "contado" ? (
-        <p className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
-          Este cliente es <b>de contado</b> y estás cargando una venta a crédito.
-          Podés seguir; queda en su cuenta corriente.
-        </p>
-      ) : null}
-
       {regla.tercero !== "ninguno" ? (
-        <div className="grid gap-3 sm:grid-cols-3">
-          <div className="grid gap-1.5 sm:col-span-1">
-            <Label className="text-xs">
-              Cliente{regla.tercero === "cliente_req" ? " *" : ""}
-            </Label>
-            <Select
-              items={[
-                { label: "— sin especificar —", value: SIN_CLI },
-                ...clientes.map((c) => ({
-                  label: `${c.nombre} · ${c.tipo}`,
-                  value: c.id,
-                })),
-                { label: "＋ Nuevo cliente…", value: NUEVO_CLI },
-              ]}
-              value={clienteId || SIN_CLI}
-              onValueChange={(v) => {
-                const nuevo = !v || v === SIN_CLI ? "" : String(v);
-                setClienteId(nuevo);
-                if (!regla.pidePrecio) return;
-                const tipoCli =
-                  nuevo === NUEVO_CLI
-                    ? nuevoTipo
-                    : (clientes.find((c) => c.id === nuevo)?.tipo ?? null);
-                const esMayorista = (
-                  TIPOS_CLIENTE_MAYORISTA as readonly string[]
-                ).includes(tipoCli ?? "");
-                recalcularPreciosAuto(esMayorista);
-              }}
-            >
-              <SelectTrigger className="w-full">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={SIN_CLI}>— sin especificar —</SelectItem>
-                {clientes.map((c) => (
-                  <SelectItem key={c.id} value={c.id}>
-                    {c.nombre}
-                  </SelectItem>
-                ))}
-                <SelectItem value={NUEVO_CLI}>＋ Nuevo cliente…</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-          {clienteId === NUEVO_CLI ? (
-            <>
-              <div className="grid gap-1.5">
-                <Label className="text-xs">Nombre del cliente nuevo *</Label>
-                <Input
-                  value={nuevoNombre}
-                  onChange={(e) => setNuevoNombre(e.target.value)}
-                />
-              </div>
-              <div className="grid gap-1.5">
-                <Label className="text-xs">Tipo *</Label>
-                <Select
-                  items={tipoClienteEnum.map((t) => ({
-                    label: CLIENTE_TIPO_LABEL[t],
-                    value: t,
-                  }))}
-                  value={nuevoTipo}
-                  onValueChange={(v) => {
-                    const tipo = v ?? "particular";
-                    setNuevoTipo(tipo);
-                    if (!regla.pidePrecio) return;
-                    const esMayorista = (
-                      TIPOS_CLIENTE_MAYORISTA as readonly string[]
-                    ).includes(tipo);
-                    recalcularPreciosAuto(esMayorista);
-                  }}
-                >
-                  <SelectTrigger className="w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {tipoClienteEnum.map((t) => (
-                      <SelectItem key={t} value={t}>
-                        {CLIENTE_TIPO_LABEL[t]}
-                      </SelectItem>
+        <div className="space-y-2">
+          <div className="grid gap-3 sm:grid-cols-3">
+            <div className="grid gap-1.5 sm:col-span-1">
+              <Label className="text-xs">
+                {regla.tercero === "cliente_req" ? (
+                  <>
+                    Cliente <span className="text-destructive">*</span>
+                  </>
+                ) : (
+                  <>
+                    Cliente / destino <span className="font-normal text-muted-foreground">(opcional)</span>
+                  </>
+                )}
+              </Label>
+              {clienteId === NUEVO_CLI ? (
+                <Input value="＋ Cliente nuevo" readOnly className="bg-muted/40" />
+              ) : (
+                <>
+                  <Input
+                    list={listaId}
+                    placeholder="Nombre de fantasía, razón social o CUIT…"
+                    value={clienteTexto}
+                    onChange={(e) => onClienteTexto(e.target.value)}
+                  />
+                  <datalist id={listaId}>
+                    {clientes.map((c) => (
+                      <option key={c.id} value={c.nombre}>
+                        {[c.razonSocial !== c.nombre ? c.razonSocial : null, c.docNumero ? fmtDoc(c.docTipo ?? "", c.docNumero) : null]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </option>
                     ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            </>
-          ) : null}
+                  </datalist>
+                </>
+              )}
+            </div>
+            {clienteId === NUEVO_CLI ? (
+              <>
+                <div className="grid gap-1.5">
+                  <Label className="text-xs">Nombre del cliente nuevo *</Label>
+                  <Input value={nuevoNombre} onChange={(e) => setNuevoNombre(e.target.value)} />
+                </div>
+                <div className="grid gap-1.5">
+                  <Label className="text-xs">Tipo *</Label>
+                  <Select
+                    items={tipoClienteEnum.map((t) => ({
+                      label: CLIENTE_TIPO_LABEL[t],
+                      value: t,
+                    }))}
+                    value={nuevoTipo}
+                    onValueChange={(v) => {
+                      const t = v ?? "particular";
+                      setNuevoTipo(t);
+                      if (!regla.pidePrecio) return;
+                      recalcularPreciosAuto((TIPOS_CLIENTE_MAYORISTA as readonly string[]).includes(t));
+                    }}
+                  >
+                    <SelectTrigger className="w-full">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {tipoClienteEnum.map((t) => (
+                        <SelectItem key={t} value={t}>
+                          {CLIENTE_TIPO_LABEL[t]}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </>
+            ) : null}
+          </div>
+
+          {/* Chips del cliente: condición IVA + tipo de factura, condición de pago, doc y mail. */}
+          {clienteId === NUEVO_CLI ? (
+            <p className="text-xs text-muted-foreground">
+              Alta rápida: completá los datos fiscales en Clientes antes de facturar.{" "}
+              <button
+                type="button"
+                className="underline"
+                onClick={() => {
+                  setClienteId("");
+                  setClienteTexto("");
+                }}
+              >
+                Volver a buscar
+              </button>
+            </p>
+          ) : cli ? (
+            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+              <Badge variant={cli.condicionIva === "responsable_inscripto" ? "default" : "secondary"}>
+                {CONDICION_IVA_LABEL[condIva]} · Fact. {tipoFact}
+              </Badge>
+              <Badge variant="secondary">
+                {cli.condicionPago === "cta_cte" ? `Cuenta corriente${cli.plazoDias ? ` · ${cli.plazoDias} d` : ""}` : "Contado"}
+              </Badge>
+              {cli.docNumero ? <span className="text-muted-foreground">{fmtDoc(cli.docTipo ?? "", cli.docNumero)}</span> : null}
+              {cli.mail ? (
+                <span className="text-muted-foreground">· {cli.mail}</span>
+              ) : (
+                <span className="text-destructive">· sin mail</span>
+              )}
+            </div>
+          ) : clienteTexto.trim() ? (
+            <p className="text-xs">
+              <span className="text-destructive">No coincide con ningún cliente.</span>{" "}
+              <button
+                type="button"
+                className="font-medium text-primary underline"
+                onClick={() => {
+                  setNuevoNombre(clienteTexto.trim());
+                  elegirCliente(NUEVO_CLI);
+                }}
+              >
+                Crear cliente nuevo
+              </button>
+            </p>
+          ) : (
+            <p className="text-xs text-muted-foreground">
+              {esVenta
+                ? 'Si la venta no tiene cliente identificado, dejá "Consumidor final".'
+                : "Buscá por nombre de fantasía, razón social o CUIT."}
+            </p>
+          )}
         </div>
       ) : null}
 
       {tipo === "ajuste" ? (
         <div className="grid max-w-xs gap-1.5">
-          <Label className="text-xs">
-            Lote (para ajustes que suman stock)
-          </Label>
+          <Label className="text-xs">Lote (para ajustes que suman stock)</Label>
           <Select
             items={lotes.map((l) => ({ label: l.nombre, value: l.id }))}
             value={loteId || null}
@@ -393,11 +582,98 @@ export function MovimientoForm({
       ) : null}
 
       <div className="rounded-lg border bg-muted/30 p-3 text-sm">
-        <span className="text-xs font-semibold uppercase text-muted-foreground">
-          Impacto en el reporte:
-        </span>{" "}
+        <span className="text-xs font-semibold uppercase text-muted-foreground">Impacto en el reporte:</span>{" "}
         <Badge variant="secondary">{IMPACTO_LABEL[regla.impacto]}</Badge>
       </div>
+
+      {esVenta ? (
+        <div className="space-y-3 rounded-lg border p-4">
+          <h2 className="flex items-baseline justify-between gap-2 text-xs font-semibold uppercase tracking-wide text-primary">
+            Comprobante
+            <span className="font-normal normal-case tracking-normal text-muted-foreground">
+              define el estado de facturación de esta venta
+            </span>
+          </h2>
+          <div className="grid gap-2 sm:grid-cols-3">
+            {COMPROBANTE_OPCIONES.map((o) => (
+              <label
+                key={o.k}
+                className={cn(
+                  "flex cursor-pointer gap-2 rounded-lg border p-3",
+                  comprobante === o.k ? "border-primary bg-primary/5" : "bg-muted/20",
+                )}
+              >
+                <input
+                  type="radio"
+                  name="comprobante"
+                  className="mt-1"
+                  checked={comprobante === o.k}
+                  onChange={() => setComprobante(o.k)}
+                />
+                <span>
+                  <b className="block text-sm">{o.titulo}</b>
+                  <span className="text-xs text-muted-foreground">{o.sub}</span>
+                </span>
+              </label>
+            ))}
+          </div>
+
+          {comprobante === "externa" ? (
+            <>
+              <CamposExterna datos={externa} onChange={setExterna} puntoVentaSistema={puntoVentaSistema} />
+              {avisoExterna ? (
+                <label className="flex items-start gap-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+                  <input
+                    type="checkbox"
+                    className="mt-0.5"
+                    checked={confirmaTipo}
+                    onChange={(e) => setConfirmaTipo(e.target.checked)}
+                  />
+                  <span>
+                    ⚠️ {avisoExterna} <b>Es correcto igual</b>
+                  </span>
+                </label>
+              ) : null}
+            </>
+          ) : null}
+
+          {/* Cartel que anticipa el resultado. */}
+          {cli ? (
+            comprobante === "sistema" ? (
+              <p
+                className={cn(
+                  "rounded-md border px-3 py-2 text-xs",
+                  riSinDomicilio
+                    ? "border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200"
+                    : "bg-muted/30",
+                )}
+              >
+                {riSinDomicilio ? "⚠️ " : "🧾 "}Se emitirá <b>Factura {tipoFact}</b> a {cli.nombre} (
+                {CONDICION_IVA_LABEL[condIva]}) por <b>{fmtMoney(resumen.conIva)}</b> (neto {fmtMoney(resumen.ing)} + IVA{" "}
+                {fmtMoney(resumen.ivaDebito)}).
+                {riSinDomicilio ? (
+                  <>
+                    {" "}
+                    <b>Falta el domicilio fiscal</b>: la venta se puede crear, pero no va a dejar facturar hasta
+                    completarlo en Clientes.
+                  </>
+                ) : null}
+                {!cli.mail ? <> No tiene mail: la factura va a quedar &ldquo;Sin mail&rdquo;.</> : null}
+              </p>
+            ) : comprobante === "externa" ? (
+              <p className="rounded-md border bg-muted/30 px-3 py-2 text-xs">
+                🧾 {cli.nombre} es {CONDICION_IVA_LABEL[condIva]}: corresponde <b>Factura {tipoFact}</b>. Finanzas
+                registra el IVA débito igual que una factura del sistema.
+              </p>
+            ) : (
+              <p className="rounded-md border bg-muted/30 px-3 py-2 text-xs">
+                🗂 Sin comprobante: ingreso neto {fmtMoney(resumen.ing)} en Reportes; en Finanzas{" "}
+                <b>no genera IVA débito</b>. Se puede volver a pendiente desde la lista.
+              </p>
+            )
+          ) : null}
+        </div>
+      ) : null}
 
       <div className="space-y-2">
         <div className="flex items-center justify-between">
@@ -422,85 +698,122 @@ export function MovimientoForm({
             Agregar ítem
           </Button>
         </div>
-        {items.map((it, idx) => (
-          <div
-            key={it.key}
-            className="grid gap-2 sm:grid-cols-[1fr_7rem_9rem_auto]"
-          >
-            <Select
-              items={prodItems}
-              value={it.productoId || null}
-              onValueChange={(v) => {
-                const productoId = v ?? "";
-                const esMayorista = (
-                  TIPOS_CLIENTE_MAYORISTA as readonly string[]
-                ).includes(tipoClienteActual() ?? "");
-                const sugerido =
-                  regla.pidePrecio && it.precioAuto && productoId
-                    ? precioSugerido(productoId, esMayorista)
-                    : null;
-                setItem(it.key, {
-                  productoId,
-                  ...(sugerido != null ? { precio: String(sugerido) } : {}),
-                });
-              }}
+        <div
+          className={cn(
+            "hidden gap-2 text-[11px] font-semibold uppercase text-muted-foreground sm:grid",
+            regla.pidePrecio ? "sm:grid-cols-[1fr_6rem_6rem_8rem_7rem_7rem_auto]" : "sm:grid-cols-[1fr_6rem_6rem_auto]",
+          )}
+        >
+          <span>Producto</span>
+          <span className="text-right">Stock disp.</span>
+          <span>Cantidad</span>
+          {regla.pidePrecio ? (
+            <>
+              <span>Precio neto / u</span>
+              <span>Con IVA / u</span>
+              <span className="text-right">Subtotal neto</span>
+            </>
+          ) : null}
+          <span />
+        </div>
+        {items.map((it, idx) => {
+          const p = prodById.get(it.productoId);
+          const pedido = items
+            .filter((x) => x.productoId === it.productoId)
+            .reduce((a, x) => a + Math.abs(Number(x.cantidad) || 0), 0);
+          const sinStock = restaDeposito && p?.stock != null && pedido > p.stock;
+          const precio = Number(it.precio) || 0;
+          return (
+            <div
+              key={it.key}
+              className={cn(
+                "grid items-center gap-2",
+                regla.pidePrecio ? "sm:grid-cols-[1fr_6rem_6rem_8rem_7rem_7rem_auto]" : "sm:grid-cols-[1fr_6rem_6rem_auto]",
+              )}
             >
-              <SelectTrigger className="w-full">
-                <SelectValue placeholder="Producto" />
-              </SelectTrigger>
-              <SelectContent>
-                {prodItems.map((p) => (
-                  <SelectItem key={p.value} value={p.value}>
-                    {p.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Input
-              type="number"
-              step={tipo === "ajuste" ? "1" : "1"}
-              placeholder={tipo === "ajuste" ? "± cant." : "Cantidad"}
-              value={it.cantidad}
-              onChange={(e) => setItem(it.key, { cantidad: e.target.value })}
-            />
-            {regla.pidePrecio ? (
-              <div className="space-y-0.5">
-                <Input
-                  type="number"
-                  step="any"
-                  placeholder="Precio neto / u"
-                  value={it.precio}
-                  onChange={(e) =>
-                    setItem(it.key, {
-                      precio: e.target.value,
-                      precioAuto: false,
-                    })
-                  }
-                />
-                <p className="text-[11px] tabular-nums text-muted-foreground">
-                  {Number(it.precio) > 0
-                    ? `con IVA ${fmtMoney(Number(it.precio) * IVA)} / u`
-                    : "neto (sin IVA)"}
-                </p>
-              </div>
-            ) : (
-              <span />
-            )}
-            {items.length > 1 ? (
-              <button
-                type="button"
-                className="text-xs text-destructive underline"
-                onClick={() =>
-                  setItems((is) => is.filter((x) => x.key !== it.key))
-                }
+              <Select
+                items={prodItems}
+                value={it.productoId || null}
+                onValueChange={(v) => {
+                  const productoId = v ?? "";
+                  const esMayorista = (TIPOS_CLIENTE_MAYORISTA as readonly string[]).includes(
+                    tipoClienteActual() ?? "",
+                  );
+                  const sugerido =
+                    regla.pidePrecio && it.precioAuto && productoId ? precioSugerido(productoId, esMayorista) : null;
+                  setItem(it.key, {
+                    productoId,
+                    ...(sugerido != null ? { precio: String(sugerido) } : {}),
+                  });
+                }}
               >
-                Quitar {idx + 1}
-              </button>
-            ) : (
-              <span />
-            )}
-          </div>
-        ))}
+                <SelectTrigger className="w-full">
+                  <SelectValue placeholder="Producto" />
+                </SelectTrigger>
+                <SelectContent>
+                  {prodItems.map((pi) => (
+                    <SelectItem key={pi.value} value={pi.value}>
+                      {pi.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <span
+                className={cn(
+                  "text-right text-xs tabular-nums",
+                  sinStock ? "font-semibold text-destructive" : "text-muted-foreground",
+                )}
+                title={restaDeposito ? "Stock en depósito" : "No baja del depósito"}
+              >
+                {restaDeposito && p?.stock != null ? `${fmtNumber(p.stock)} u` : "—"}
+              </span>
+              <Input
+                type="number"
+                step="1"
+                placeholder={tipo === "ajuste" ? "± cant." : "Cantidad"}
+                value={it.cantidad}
+                onChange={(e) => setItem(it.key, { cantidad: e.target.value })}
+              />
+              {regla.pidePrecio ? (
+                <>
+                  <Input
+                    type="number"
+                    step="any"
+                    placeholder="Neto / u"
+                    value={it.precio}
+                    onChange={(e) =>
+                      setItem(it.key, {
+                        precio: e.target.value,
+                        precioAuto: false,
+                      })
+                    }
+                  />
+                  <Input readOnly tabIndex={-1} className="bg-muted/40 text-muted-foreground" value={precio ? fmtMoney(precio * IVA) : ""} />
+                  <span className="text-right text-sm tabular-nums">
+                    {precio ? fmtMoney(precio * Math.abs(Number(it.cantidad) || 0)) : "—"}
+                  </span>
+                </>
+              ) : null}
+              {items.length > 1 ? (
+                <button
+                  type="button"
+                  className="text-xs text-destructive underline"
+                  onClick={() => setItems((is) => is.filter((x) => x.key !== it.key))}
+                >
+                  Quitar {idx + 1}
+                </button>
+              ) : (
+                <span />
+              )}
+            </div>
+          );
+        })}
+        {regla.pidePrecio ? (
+          <p className="text-[11px] text-muted-foreground">
+            El precio se carga a mano (puede variar por descuentos o cliente). &ldquo;Con IVA / u&rdquo; = neto × 1,21,
+            es lo que paga el cliente.
+          </p>
+        ) : null}
       </div>
 
       <div className="grid gap-1.5">
@@ -508,35 +821,128 @@ export function MovimientoForm({
         <Textarea rows={2} value={obs} onChange={(e) => setObs(e.target.value)} />
       </div>
 
-      <div className="flex flex-wrap gap-6 rounded-lg border bg-muted/30 p-3 text-sm">
-        <span>
-          Ingreso neto: <b>{fmtMoney(resumen.ing)}</b>
-        </span>
-        {regla.impacto === "ingreso" ? (
-          <span className="text-muted-foreground">
-            con IVA (lo que paga el cliente):{" "}
-            <b className="text-foreground">{fmtMoney(resumen.conIva)}</b>
-          </span>
+      {/* Avisos: condición de pago (avisa, no bloquea — D-28) y stock (bloquea). */}
+      <div className="space-y-2">
+        {regla.pideMedioPago && cli && medioPago === "credito" && cli.condicionPago === "contado" ? (
+          <p className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+            ⚠️ <b>{cli.nombre} es cliente de contado</b> y estás cargando la venta a cuenta corriente. El sistema no lo
+            impide: solo avisa. Si pasa seguido, cambiá su condición de pago en Clientes.
+          </p>
         ) : null}
-        <span>
-          Costo (PPP): <b>{fmtMoney(resumen.costo)}</b>
-        </span>
+        {regla.pideMedioPago && cli && cli.condicionPago === "cta_cte" && medioPago !== "credito" ? (
+          <p className="rounded-md border bg-muted/30 px-3 py-2 text-xs">
+            ℹ️ {cli.nombre} tiene cuenta corriente{cli.plazoDias ? ` a ${cli.plazoDias} días` : ""}, pero esta venta se
+            cobra por {MEDIO_PAGO_LABEL[medioPago].toLowerCase()}. Está bien, solo para que lo veas.
+          </p>
+        ) : null}
+        {faltantes.map((f) =>
+          f ? (
+            <p
+              key={f.p.id}
+              className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+            >
+              ⛔ <b>Stock insuficiente</b>: quedan {fmtNumber(f.p.stock ?? 0)} u de {f.p.nombre} y cargaste{" "}
+              {fmtNumber(f.pedido)}.
+            </p>
+          ) : null,
+        )}
+      </div>
+
+      <div className="flex flex-wrap gap-x-6 gap-y-1 rounded-lg border bg-muted/30 p-3 text-sm">
+        {esVenta ? (
+          <>
+            <span>
+              Ingreso neto: <b>{fmtMoney(resumen.ing)}</b>
+            </span>
+            <span className="text-muted-foreground">
+              con IVA (lo que paga el cliente): <b className="text-foreground">{fmtMoney(resumen.conIva)}</b>
+            </span>
+            <span className="text-muted-foreground">
+              IVA débito:{" "}
+              <b className="text-foreground">{comprobante === "sin_comprobante" ? "—" : fmtMoney(resumen.ivaDebito)}</b>
+            </span>
+            <span>
+              Costo (PPP): <b>{fmtMoney(resumen.costo)}</b>
+            </span>
+            <span>
+              Contribución: <b className={resumen.contribucion < 0 ? "text-destructive" : undefined}>{fmtMoney(resumen.contribucion)}</b>
+            </span>
+          </>
+        ) : (
+          <>
+            {regla.impacto === "ingreso" ? (
+              <span>
+                Ingreso neto: <b>{fmtMoney(resumen.ing)}</b>
+              </span>
+            ) : null}
+            <span>
+              Costo (PPP): <b>{fmtMoney(resumen.costo)}</b>
+            </span>
+          </>
+        )}
       </div>
 
       {error ? <p className="text-sm text-destructive">{error}</p> : null}
 
-      <div className="flex gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <Button type="submit" disabled={saving}>
           {saving ? "Creando…" : "Crear movimiento"}
         </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          onClick={() => router.push("/movimientos")}
-        >
+        <Button type="button" variant="ghost" onClick={() => router.push("/movimientos")}>
           Cancelar
         </Button>
+        {esVenta ? (
+          <span className="text-xs text-muted-foreground">
+            La factura nunca se emite desde acá: siempre es un paso aparte, con confirmación.
+          </span>
+        ) : null}
       </div>
+
+      <Dialog open={dialogo !== null} onOpenChange={(o) => !o && setDialogo(null)}>
+        <DialogContent className="sm:max-w-md">
+          {dialogo?.tipo === "errores" ? (
+            <>
+              <DialogHeader>
+                <DialogTitle>Revisá estos puntos</DialogTitle>
+              </DialogHeader>
+              <ul className="space-y-1 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+                {dialogo.errores.map((e, i) => (
+                  <li key={i}>⛔ {e}</li>
+                ))}
+              </ul>
+              <DialogFooter>
+                <Button onClick={() => setDialogo(null)}>Volver</Button>
+              </DialogFooter>
+            </>
+          ) : dialogo?.tipo === "cero" ? (
+            <>
+              <DialogHeader>
+                <DialogTitle>¿Es una venta a $ 0?</DialogTitle>
+                <DialogDescription>
+                  No cargaste precio. Si es un regalo, una muestra o una presentación comercial, conviene registrarlo
+                  como <b>Presentación</b>: baja stock y va a gasto comercial, sin inflar las unidades vendidas ni
+                  dejar una venta sin cobrar.
+                </DialogDescription>
+              </DialogHeader>
+              <DialogFooter className="gap-2">
+                <Button variant="outline" onClick={() => setDialogo(null)}>
+                  Volver
+                </Button>
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    setTipo("presentacion");
+                    setDialogo(null);
+                  }}
+                >
+                  Cambiar a Presentación
+                </Button>
+                <Button onClick={() => void crear()}>Sí, es venta a $ 0</Button>
+              </DialogFooter>
+            </>
+          ) : null}
+        </DialogContent>
+      </Dialog>
     </form>
   );
 }

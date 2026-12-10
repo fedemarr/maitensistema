@@ -1,6 +1,7 @@
 import "server-only";
 
-import { and, asc, desc, eq, gte, inArray, lte } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, lte, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 
 import { db } from "@/db";
 import {
@@ -11,15 +12,16 @@ import {
   movimientoItemLotes,
   movimientoItems,
   movimientos,
+  perfiles,
   productos,
   stockLotes,
   auditoria,
 } from "@/db/schema";
+import { TIPOS_ORIGINALES, type EstadoFacturacion } from "@/features/afip/schema";
 import { nombreClienteSql } from "@/features/clientes/queries";
 import { nombreCliente } from "@/features/clientes/schema";
 import type { TipoManual } from "./schema";
 
-const TIPOS_ORIGINALES = ["A", "B"] as const;
 
 export type MovimientoRow = {
   movimientoId: string;
@@ -43,6 +45,16 @@ export type MovimientoRow = {
   facturaEnviadoA: string | null;
   facturaEnviadaEn: Date | null;
   facturaEnvioError: string | null;
+  /** Adenda v1.5. */
+  estadoFacturacion: EstadoFacturacion | null;
+  facturaOrigen: string | null;
+  facturaConPdf: boolean;
+  /** Quién fijó el estado actual y cuándo ("cargó Nati · 05/12"). */
+  facturacionPor: string | null;
+  facturacionEn: Date | null;
+  clienteCondicionIva: string | null;
+  /** Neto de toda la venta (un comprobante para todas sus filas). */
+  netoMovimiento: number;
 };
 
 export type FiltrosMovimientos = {
@@ -53,6 +65,8 @@ export type FiltrosMovimientos = {
   /** Tope de filas para no traer todo el historial (default 500). */
   limite?: number;
 };
+
+const perfilFacturacion = alias(perfiles, "perfil_facturacion");
 
 /** Historial: una fila por ítem de movimiento, recientes primero. */
 export async function listMovimientos(
@@ -88,11 +102,19 @@ export async function listMovimientos(
       facturaEnviadoA: facturas.enviadoA,
       facturaEnviadaEn: facturas.enviadaEn,
       facturaEnvioError: facturas.envioError,
+      estadoFacturacion: movimientos.estadoFacturacion,
+      facturaOrigen: facturas.origen,
+      facturaPdfPath: facturas.pdfPath,
+      facturacionPor: perfilFacturacion.nombre,
+      facturacionEn: movimientos.facturacionEn,
+      clienteCondicionIva: clientes.condicionIva,
+      netoMovimiento: sql<string>`(select coalesce(sum(abs(mi.cantidad) * coalesce(mi.precio_neto, 0)), 0) from movimiento_items mi where mi.movimiento_id = ${movimientos.id})`,
     })
     .from(movimientoItems)
     .innerJoin(movimientos, eq(movimientoItems.movimientoId, movimientos.id))
     .innerJoin(productos, eq(movimientoItems.productoId, productos.id))
     .leftJoin(clientes, eq(movimientos.clienteId, clientes.id))
+    .leftJoin(perfilFacturacion, eq(perfilFacturacion.id, movimientos.facturacionPor))
     .leftJoin(
       facturas,
       and(eq(facturas.movimientoId, movimientos.id), inArray(facturas.tipoComprobante, TIPOS_ORIGINALES)),
@@ -143,6 +165,13 @@ export async function listMovimientos(
     facturaEnviadoA: r.facturaEnviadoA,
     facturaEnviadaEn: r.facturaEnviadaEn,
     facturaEnvioError: r.facturaEnvioError,
+    estadoFacturacion: (r.estadoFacturacion as EstadoFacturacion | null) ?? null,
+    facturaOrigen: r.facturaOrigen,
+    facturaConPdf: r.facturaOrigen === "externa" ? Boolean(r.facturaPdfPath) : Boolean(r.facturaId),
+    facturacionPor: r.facturacionPor,
+    facturacionEn: r.facturacionEn,
+    clienteCondicionIva: r.clienteCondicionIva,
+    netoMovimiento: Number(r.netoMovimiento),
   }));
 }
 
@@ -190,7 +219,18 @@ export type MovimientoDetalle = {
     puntoVenta: number;
     numero: number;
     cae: string | null;
+    origen: string;
+    fechaEmision: string | null;
+    conPdf: boolean;
+    enviada: boolean;
+    enviadoA: string | null;
+    enviadaEn: Date | null;
+    envioError: string | null;
   } | null;
+  estadoFacturacion: EstadoFacturacion | null;
+  clienteCondicionIva: string | null;
+  facturacionPor: string | null;
+  facturacionEn: Date | null;
   notasCredito: {
     id: string;
     tipoComprobante: string;
@@ -207,9 +247,12 @@ export async function movimientoDetalle(id: string): Promise<MovimientoDetalle |
   const mov = await db.query.movimientos.findFirst({ where: eq(movimientos.id, id) });
   if (!mov) return null;
 
-  const cliente = mov.clienteId
-    ? await db.query.clientes.findFirst({ where: eq(clientes.id, mov.clienteId) })
-    : null;
+  const [cliente, perfilFact] = await Promise.all([
+    mov.clienteId ? db.query.clientes.findFirst({ where: eq(clientes.id, mov.clienteId) }) : null,
+    mov.facturacionPor
+      ? db.query.perfiles.findFirst({ where: eq(perfiles.id, mov.facturacionPor), columns: { nombre: true } })
+      : null,
+  ]);
 
   const itemsRows = await db
     .select({
@@ -248,7 +291,7 @@ export async function movimientoDetalle(id: string): Promise<MovimientoDetalle |
     where: eq(facturas.movimientoId, id),
     orderBy: (f, { asc }) => [asc(f.createdAt)],
   });
-  const original = todasFacturas.find((f) => TIPOS_ORIGINALES.includes(f.tipoComprobante as "A" | "B"));
+  const original = todasFacturas.find((f) => (TIPOS_ORIGINALES as readonly string[]).includes(f.tipoComprobante));
   const notas = todasFacturas.filter((f) => f.tipoComprobante.startsWith("NC"));
 
   return {
@@ -273,8 +316,25 @@ export async function movimientoDetalle(id: string): Promise<MovimientoDetalle |
       lotes: lotesPorItem.get(i.id) ?? [],
     })),
     factura: original
-      ? { id: original.id, tipoComprobante: original.tipoComprobante, puntoVenta: original.puntoVenta, numero: original.numero, cae: original.cae }
+      ? {
+          id: original.id,
+          tipoComprobante: original.tipoComprobante,
+          puntoVenta: original.puntoVenta,
+          numero: original.numero,
+          cae: original.cae,
+          origen: original.origen,
+          fechaEmision: original.fechaEmision,
+          conPdf: original.origen === "externa" ? Boolean(original.pdfPath) : true,
+          enviada: original.enviada,
+          enviadoA: original.enviadoA,
+          enviadaEn: original.enviadaEn,
+          envioError: original.envioError,
+        }
       : null,
+    facturacionPor: perfilFact?.nombre ?? null,
+    facturacionEn: mov.facturacionEn,
+    estadoFacturacion: (mov.estadoFacturacion as EstadoFacturacion | null) ?? null,
+    clienteCondicionIva: cliente?.condicionIva ?? null,
     notasCredito: notas.map((n) => ({
       id: n.id,
       tipoComprobante: n.tipoComprobante,
@@ -330,29 +390,42 @@ function safeParse(s: string): Record<string, unknown> {
 
 /** Productos terminados activos para el selector de ítems. */
 export async function listProductosVenta() {
-  return db
+  const rows = await db
     .select({
       id: productos.id,
       nombre: productos.nombre,
       ppp: productos.ppp,
+      // Stock en depósito (adenda v1.5 §4: "stock disponible" al lado del producto).
+      stock: sql<string>`(select coalesce(sum(sl.unidades_en_deposito), 0) from stock_lotes sl where sl.producto_id = ${productos.id})`,
     })
     .from(productos)
     .where(and(eq(productos.esInsumo, false), eq(productos.activo, true)))
     .orderBy(asc(productos.nombre));
+  return rows.map((r) => ({ ...r, stock: Number(r.stock) }));
 }
 
 export async function listClientesActivos() {
-  return db
+  const rows = await db
     .select({
       id: clientes.id,
       nombre: nombreClienteSql,
+      razonSocial: clientes.razonSocial,
       tipo: clientes.tipo,
       condicionPago: clientes.condicionPago,
+      plazoDias: clientes.plazoDias,
+      condicionIva: clientes.condicionIva,
+      docTipo: clientes.docTipo,
+      docNumero: clientes.docNumero,
+      mail: sql<string | null>`coalesce(nullif(trim(${clientes.mailFacturacion}), ''), nullif(trim(${clientes.mailContacto}), ''))`,
+      // Mismo criterio que domicilioFiscal() / el control previo al Facturar.
+      tieneDomicilio: sql<boolean>`concat_ws('', trim(${clientes.domCalle}), trim(${clientes.domLocalidad}), trim(${clientes.domProvincia})) <> ''`,
     })
     .from(clientes)
     .where(eq(clientes.activo, true))
     .orderBy(asc(nombreClienteSql));
+  return rows;
 }
+export type ClienteActivo = Awaited<ReturnType<typeof listClientesActivos>>[number];
 
 /** Consignaciones abiertas de un cliente para un producto (para venta/devolución). */
 export async function consignacionesAbiertas(

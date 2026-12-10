@@ -15,7 +15,10 @@ import {
   productos,
   stockLotes,
 } from "@/db/schema";
+import { pdfSubido } from "@/features/afip/actions";
+import { clienteDeMovimiento, guardarExterna, validarExterna } from "@/features/afip/lib/estado";
 import { facturaDeMovimiento } from "@/features/afip/queries";
+import { estadoInicial, llevaFacturacion, numeroComprobante } from "@/features/afip/schema";
 import { generarAsientoMovimiento } from "@/features/finanzas/lib/posting";
 import { asientoLineas, asientos } from "@/db/schema";
 import { registrarAuditoria } from "@/lib/audit";
@@ -47,6 +50,32 @@ const EDITABLES_CON_RECALCULO = new Set<TipoManual>([
 ]);
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+/**
+ * `db.transaction` que hace ROLLBACK cuando el callback devuelve `{ ok: false }`.
+ * Antes, un error a mitad de camino (p. ej. stock insuficiente en el 2.º ítem)
+ * devolvía ok:false pero la transacción confirmaba lo que ya había escrito
+ * (cabecera del movimiento, stock del 1.er ítem).
+ */
+class Rollback extends Error {
+  constructor(readonly resultado: { ok: false; error: string }) {
+    super(resultado.error);
+  }
+}
+async function transaccion<T extends { ok: true } | { ok: false; error: string }>(
+  fn: (tx: Tx) => Promise<T>,
+): Promise<T> {
+  try {
+    return await db.transaction(async (tx) => {
+      const r = await fn(tx);
+      if (!r.ok) throw new Rollback(r as { ok: false; error: string });
+      return r;
+    });
+  } catch (e) {
+    if (e instanceof Rollback) return e.resultado as T;
+    throw e;
+  }
+}
 
 export type ActionResult =
   | { ok: true; id: string }
@@ -106,7 +135,19 @@ export async function crearMovimientoComo(
   const regla = reglaDe(data.tipo);
 
   if (regla.tercero === "cliente_req" && !data.clienteId && !data.nuevoCliente) {
-    return { ok: false, error: "Este tipo de movimiento requiere un cliente." };
+    return {
+      ok: false,
+      error: llevaFacturacion(data.tipo)
+        ? 'Una venta necesita cliente. Si no está identificado, elegí "Consumidor final".'
+        : "Este tipo de movimiento requiere un cliente.",
+    };
+  }
+  const comprobante = llevaFacturacion(data.tipo) ? (data.comprobante ?? "sistema") : null;
+  if (comprobante === "externa" && !data.externa) {
+    return { ok: false, error: "Cargá los datos de la factura de ARCA (tipo, punto de venta, número y fecha)." };
+  }
+  if (comprobante === "externa" && data.externa?.pdfPath && !(await pdfSubido(data.externa.pdfPath))) {
+    return { ok: false, error: "No se encontró el PDF subido. Probá adjuntarlo de nuevo." };
   }
   if (regla.pideMedioPago && !data.medioPago) {
     return { ok: false, error: "La venta requiere un medio de pago." };
@@ -132,7 +173,7 @@ export async function crearMovimientoComo(
     }
   }
 
-  const result = await db.transaction(async (tx) => {
+  const result = await transaccion(async (tx) => {
     // Cliente (alta rápida).
     let clienteId = data.clienteId;
     if (!clienteId && data.nuevoCliente) {
@@ -159,6 +200,10 @@ export async function crearMovimientoComo(
         origen: meta.origen ?? "manual",
         origenExterno: meta.origenExterno ?? null,
         observaciones: data.observaciones,
+        // Adenda v1.5: toda venta nace con estado (Tienda Nube incluida: pendiente).
+        estadoFacturacion: comprobante ? estadoInicial(comprobante) : null,
+        facturacionPor: comprobante ? actorId : null,
+        facturacionEn: comprobante ? new Date() : null,
         creadoPor: actorId,
       })
       .returning({ id: movimientos.id });
@@ -392,7 +437,15 @@ export async function crearMovimientoComo(
       });
     }
 
-    // Asiento contable de partida doble.
+    // Factura externa cargada en el alta (§3.3): mismas validaciones que desde la lista.
+    if (comprobante === "externa" && data.externa) {
+      const cli = await clienteDeMovimiento(tx, mov.id);
+      const v = await validarExterna(tx, mov.id, data.externa, cli);
+      if (v.errores.length) return { ok: false as const, error: v.errores.join(" ") };
+      await guardarExterna(tx, mov.id, data.externa, actorId, data.externa.pdfPath ?? null);
+    }
+
+    // Asiento contable de partida doble (lee el estado: sin comprobante → sin IVA débito).
     await generarAsientoMovimiento(tx, mov.id, actorId);
 
     return { ok: true as const, id: mov.id, clienteId };
@@ -405,7 +458,18 @@ export async function crearMovimientoComo(
     accion: "crear",
     entidad: "movimiento",
     entidadId: result.id,
-    datos: { tipo: data.tipo, items: data.items.length },
+    datos: {
+      tipo: data.tipo,
+      items: data.items.length,
+      ...(comprobante
+        ? {
+            estadoFacturacion: estadoInicial(comprobante),
+            ...(comprobante === "externa" && data.externa
+              ? { comprobante: numeroComprobante(data.externa.tipoComprobante, Number(data.externa.puntoVenta), Number(data.externa.numero)) }
+              : {}),
+          }
+        : {}),
+    },
   });
 
   revalidar();
@@ -529,7 +593,7 @@ export async function anularMovimiento(id: string): Promise<ActionResult> {
     };
   }
 
-  const result = await db.transaction(async (tx) => {
+  const result = await transaccion(async (tx) => {
     const rev = await reversarEfectos(tx, id, mov.tipo as TipoManual);
     if (!rev.ok) return rev;
     await tx.update(movimientos).set({ estado: "anulado" }).where(eq(movimientos.id, id));
@@ -626,7 +690,7 @@ export async function editarMovimiento(
     observaciones: mov.observaciones,
   };
 
-  const result = await db.transaction(async (tx) => {
+  const result = await transaccion(async (tx) => {
     const rev = await reversarEfectos(tx, id, oldTipo);
     if (!rev.ok) return rev;
 
@@ -640,6 +704,9 @@ export async function editarMovimiento(
         clienteId: input.clienteId || null,
         medioPago: regla.pideMedioPago ? (input.medioPago as never) : null,
         observaciones: input.observaciones || null,
+        // Adenda v1.5: si deja de ser venta, no lleva estado; si pasa a serlo, nace pendiente
+        // (una venta editable nunca tiene comprobante: conserva pendiente / sin comprobante).
+        estadoFacturacion: llevaFacturacion(input.tipo) ? (mov.estadoFacturacion ?? "pendiente") : null,
       })
       .where(eq(movimientos.id, id));
 

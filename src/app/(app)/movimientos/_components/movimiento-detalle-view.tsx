@@ -24,9 +24,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { FacturarDialog } from "@/features/afip/_components/facturar-dialog";
+import { ComprobanteCelda } from "@/features/afip/_components/comprobante-celda";
 import { NotaCreditoDialog } from "@/features/afip/_components/nota-credito-dialog";
-import { marcarFacturaExterna } from "@/features/afip/actions";
 import {
   anularMovimiento,
   editarCamposLibres,
@@ -79,6 +78,7 @@ export function MovimientoDetalleView({
   clientes,
   lotes,
   rol,
+  puntoVentaSistema,
 }: {
   detalle: MovimientoDetalle;
   historial: CambioAuditoria[];
@@ -86,6 +86,7 @@ export function MovimientoDetalleView({
   clientes: Cli[];
   lotes: Lote[];
   rol: Rol;
+  puntoVentaSistema: number;
 }) {
   const puedeEscribir = rol === "admin" || rol === "ventas";
   const esAdmin = rol === "admin";
@@ -105,20 +106,50 @@ export function MovimientoDetalleView({
             </Badge>
           ) : null}
         </div>
-        <Acciones detalle={detalle} puedeEscribir={puedeEscribir} esAdmin={esAdmin} />
+        <Acciones detalle={detalle} puedeEscribir={puedeEscribir} />
       </div>
+
+      {detalle.estadoFacturacion ? (
+        <div className="flex flex-wrap items-center gap-3 rounded-lg border p-3 text-sm">
+          <span className="text-xs font-semibold uppercase text-muted-foreground">Comprobante</span>
+          <ComprobanteCelda
+            puedeEscribir={puedeEscribir}
+            puntoVentaSistema={puntoVentaSistema}
+            info={{
+              movimientoId: detalle.id,
+              estado: detalle.estado,
+              estadoFacturacion: detalle.estadoFacturacion,
+              cliente: detalle.clienteNombre,
+              clienteCondicionIva: detalle.clienteCondicionIva,
+              detalle: detalle.items.map((i) => `${Math.abs(i.cantidad)} × ${i.producto}`).join(", "),
+              facturacionPor: detalle.facturacionPor,
+              facturacionEn: detalle.facturacionEn,
+              factura: detalle.factura
+                ? {
+                    id: detalle.factura.id,
+                    tipo: detalle.factura.tipoComprobante,
+                    puntoVenta: detalle.factura.puntoVenta,
+                    numero: detalle.factura.numero,
+                    origen: detalle.factura.origen,
+                    conPdf: detalle.factura.conPdf,
+                    fechaEmision: detalle.factura.fechaEmision,
+                    enviada: detalle.factura.enviada,
+                    enviadoA: detalle.factura.enviadoA,
+                    enviadaEn: detalle.factura.enviadaEn,
+                    envioError: detalle.factura.envioError,
+                  }
+                : null,
+            }}
+          />
+        </div>
+      ) : null}
 
       {tieneFactura ? (
         <div className="rounded-lg border bg-muted/30 p-3 text-sm">
           <p>
-            Este movimiento tiene factura emitida:{" "}
-            <a href={`/api/facturas/${detalle.factura!.id}/pdf`} className="font-medium underline">
-              {detalle.factura!.tipoComprobante}{" "}
-              {String(detalle.factura!.puntoVenta).padStart(5, "0")}-
-              {String(detalle.factura!.numero).padStart(8, "0")}
-            </a>
-            . Los datos del comprobante no se pueden modificar. Para corregirlo, emití una nota de
-            crédito.
+            {detalle.factura!.origen === "externa"
+              ? "Esta venta fue facturada afuera (ARCA). Los ítems ya no se pueden editar; si el comprobante está mal, la nota de crédito también se hace en ARCA."
+              : "Este movimiento tiene factura emitida. Los datos del comprobante no se pueden modificar. Para corregirlo, emití una nota de crédito."}
           </p>
           {detalle.notasCredito.length > 0 ? (
             <ul className="mt-2 space-y-1">
@@ -150,16 +181,13 @@ export function MovimientoDetalleView({
 function Acciones({
   detalle,
   puedeEscribir,
-  esAdmin,
 }: {
   detalle: MovimientoDetalle;
   puedeEscribir: boolean;
-  esAdmin: boolean;
 }) {
   const router = useRouter();
   const [anulando, startAnular] = useTransition();
   const [confirmar, setConfirmar] = useState(false);
-  const facturable = detalle.tipo === "venta" || detalle.tipo === "venta_consignacion";
 
   if (!puedeEscribir) return null;
 
@@ -174,6 +202,7 @@ function Acciones({
   if (detalle.estado === "anulado") return null;
 
   if (detalle.factura) {
+    if (detalle.factura.origen === "externa") return null;
     return (
       <NotaCreditoDialog
         movimientoId={detalle.id}
@@ -185,16 +214,6 @@ function Acciones({
 
   return (
     <div className="flex items-center gap-2">
-      {facturable ? (
-        <FacturarDialog
-          movimientoId={detalle.id}
-          onEmitida={() => router.refresh()}
-          trigger={<Button variant="outline">Facturar</Button>}
-        />
-      ) : null}
-      {facturable && esAdmin ? (
-        <FacturaExternaDialog movimientoId={detalle.id} onGuardada={() => router.refresh()} />
-      ) : null}
       <Dialog open={confirmar} onOpenChange={setConfirmar}>
         <Button variant="ghost" className="text-destructive" onClick={() => setConfirmar(true)}>
           Anular
@@ -647,91 +666,5 @@ function Historial({ historial }: { historial: CambioAuditoria[] }) {
         </ul>
       ) : null}
     </div>
-  );
-}
-
-/** Registrar como ya facturada fuera del sistema (adenda v1.3 §9.9, admin). */
-function FacturaExternaDialog({
-  movimientoId,
-  onGuardada,
-}: {
-  movimientoId: string;
-  onGuardada: () => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const [tipoComprobante, setTipoComprobante] = useState<"A" | "B">("B");
-  const [puntoVenta, setPuntoVenta] = useState("1");
-  const [numero, setNumero] = useState("");
-  const [saving, startSaving] = useTransition();
-
-  function guardar() {
-    startSaving(async () => {
-      const res = await marcarFacturaExterna(movimientoId, {
-        tipoComprobante,
-        puntoVenta: Number(puntoVenta),
-        numero: Number(numero),
-      });
-      if (!res.ok) {
-        toast.error(res.error);
-        return;
-      }
-      toast.success("Marcada como facturada externamente.");
-      setOpen(false);
-      onGuardada();
-    });
-  }
-
-  return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <button
-        type="button"
-        className="text-xs text-muted-foreground underline"
-        onClick={() => setOpen(true)}
-      >
-        ¿Ya facturada afuera?
-      </button>
-      <DialogContent className="sm:max-w-sm">
-        <DialogHeader>
-          <DialogTitle>Factura externa</DialogTitle>
-          <DialogDescription>
-            Para ventas ya facturadas antes de la integración (sin CAE acá, queda congelada igual).
-          </DialogDescription>
-        </DialogHeader>
-        <div className="grid grid-cols-3 gap-2">
-          <div className="grid gap-1.5">
-            <Label className="text-xs">Tipo</Label>
-            <Select
-              items={[{ label: "A", value: "A" }, { label: "B", value: "B" }]}
-              value={tipoComprobante}
-              onValueChange={(v) => setTipoComprobante((v as "A" | "B") ?? "B")}
-            >
-              <SelectTrigger className="w-full">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="A">A</SelectItem>
-                <SelectItem value="B">B</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="grid gap-1.5">
-            <Label className="text-xs">Punto de venta</Label>
-            <Input type="number" value={puntoVenta} onChange={(e) => setPuntoVenta(e.target.value)} />
-          </div>
-          <div className="grid gap-1.5">
-            <Label className="text-xs">Número</Label>
-            <Input type="number" value={numero} onChange={(e) => setNumero(e.target.value)} />
-          </div>
-        </div>
-        <DialogFooter>
-          <Button variant="outline" onClick={() => setOpen(false)} disabled={saving}>
-            Cancelar
-          </Button>
-          <Button onClick={guardar} disabled={saving || !numero}>
-            {saving ? "Guardando…" : "Guardar"}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
   );
 }

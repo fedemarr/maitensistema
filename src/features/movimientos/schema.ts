@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { COMPROBANTE_ALTA, facturaExternaInput } from "@/features/afip/schema";
+
 export const MEDIOS_PAGO = [
   "efectivo",
   "transferencia",
@@ -82,7 +84,7 @@ export type Regla = {
 };
 
 export const REGLAS: Record<TipoManual, Regla> = {
-  venta: { deposito: "resta", consig: null, impacto: "ingreso", pidePrecio: true, pideMedioPago: true, tercero: "cliente_opc", generaCosto: true },
+  venta: { deposito: "resta", consig: null, impacto: "ingreso", pidePrecio: true, pideMedioPago: true, tercero: "cliente_req", generaCosto: true },
   venta_consignacion: { deposito: "no", consig: "vender", impacto: "ingreso", pidePrecio: true, pideMedioPago: true, tercero: "cliente_req", generaCosto: true },
   consignacion: { deposito: "resta", consig: "entregar", impacto: "neutro", pidePrecio: false, pideMedioPago: false, tercero: "cliente_req", generaCosto: false },
   devolucion_consignacion: { deposito: "no", consig: "devolver", impacto: "neutro", pidePrecio: false, pideMedioPago: false, tercero: "cliente_req", generaCosto: false },
@@ -142,5 +144,9 @@ export const movimientoInput = z.object({
     .optional()
     .transform((v) => (v ? v : null)),
   items: z.array(itemMovimientoInput).min(1, "Agregá al menos un ítem."),
+  /** Adenda v1.5 §4 — solo ventas: cómo nace el estado de facturación (default: Facturar desde el sistema → pendiente). */
+  comprobante: z.enum(COMPROBANTE_ALTA).optional(),
+  /** Datos de la factura externa si comprobante === "externa". */
+  externa: facturaExternaInput.extend({ pdfPath: z.string().nullable().optional() }).optional(),
 });
-export type MovimientoInput = z.infer<typeof movimientoInput>;
+export type MovimientoInput = z.input<typeof movimientoInput>;

@@ -1,7 +1,10 @@
 "use server";
 
+import { randomUUID } from "node:crypto";
+
 import { and, eq, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
+import { z } from "zod";
 
 import { db } from "@/db";
 import { facturas, movimientoItemLotes, movimientoItems, movimientos, stockLotes, consignaciones } from "@/db/schema";
@@ -9,7 +12,19 @@ import { generarAsientoNotaCredito } from "@/features/finanzas/lib/posting";
 import { registrarAuditoria } from "@/lib/audit";
 import { requireRole } from "@/lib/auth";
 import { round2 } from "@/lib/stock";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { clienteDeMovimiento, fijarEstado, guardarExterna, puntoVentaSistema, reasentarVenta, validarExterna } from "./lib/estado";
 import { enviarFacturaPorMail } from "./lib/mailer";
+import {
+  BUCKET_FACTURAS,
+  ESTADO_FACTURACION_LABEL,
+  facturaExternaInput,
+  numeroComprobante,
+  transicionValida,
+  validarPdf,
+  type EstadoFacturacion,
+  type FacturaExternaInput,
+} from "./schema";
 import { CBTE_TIPO, feCaeSolicitar, feCompUltimoAutorizado, feDummy } from "./lib/wsfe";
 import {
   facturaDeMovimiento,
@@ -86,6 +101,9 @@ function calcularComprobante(mov: MovimientoParaFacturar): Comprobante {
 export type PrevisualizacionFactura = {
   movimientoId: string;
   tipoComprobante: string;
+  puntoVenta: number;
+  /** Número que va a tomar (último autorizado + 1); null si AFIP no respondió. */
+  proximoNumero: number | null;
   clienteNombre: string | null;
   clienteDoc: string;
   clienteCondicionIva: string | null;
@@ -98,31 +116,70 @@ export type PrevisualizacionFactura = {
   puedeEmitir: boolean;
 };
 
-/** Qué se va a emitir, sin pedir el CAE — para la confirmación de §9.1. */
+/** Bloqueo previo al Facturar (adenda v1.5 §3.2) — `clienteId` habilita "Ir al cliente". */
+export type BloqueoFactura = { error: string; titulo?: string; clienteId?: string };
+
+/** Controles comunes de preview y emisión: estado, vigencia, cliente y datos fiscales. */
+async function controlesPrevios(mov: MovimientoParaFacturar): Promise<BloqueoFactura | null> {
+  const movRow = await db.query.movimientos.findFirst({ where: eq(movimientos.id, mov.movimientoId) });
+  if (movRow && movRow.estado !== "vigente") {
+    return { error: `Este movimiento está ${movRow.estado === "anulado" ? "anulado" : "con nota de crédito total"}.` };
+  }
+  const yaFacturado = await facturaDeMovimiento(mov.movimientoId);
+  if (yaFacturado) {
+    return {
+      error: `Ya tiene comprobante: ${numeroComprobante(yaFacturado.tipoComprobante, yaFacturado.puntoVenta, yaFacturado.numero)}. Facturar de nuevo saldría doble.`,
+    };
+  }
+  const estado = movRow?.estadoFacturacion as EstadoFacturacion | null;
+  if (estado && estado !== "pendiente") {
+    return {
+      error: `La venta está "${ESTADO_FACTURACION_LABEL[estado]}". Para facturarla desde el sistema, primero volvela a pendiente.`,
+    };
+  }
+  if (!mov.clienteId) {
+    return {
+      titulo: "No se puede facturar",
+      error: 'La venta no tiene cliente. Editá el movimiento y asigná uno (o "Consumidor final").',
+    };
+  }
+  if (mov.clienteCondicionIva === "responsable_inscripto" && !mov.clienteDomicilio) {
+    return {
+      titulo: "Faltan datos fiscales",
+      error: `${mov.clienteNombre ?? "El cliente"} es Responsable Inscripto y la Factura A necesita el domicilio fiscal. Completalo en Clientes (el botón "Traer del padrón" lo hace en un paso) y volvé a facturar.`,
+      clienteId: mov.clienteId,
+    };
+  }
+  return null;
+}
+
+/** Qué se va a emitir, sin pedir el CAE — para la confirmación de §9.1 / v1.5 §3.2. */
 export async function previsualizarFactura(
   movimientoId: string,
-): Promise<PrevisualizacionFactura | { error: string }> {
+): Promise<PrevisualizacionFactura | BloqueoFactura> {
   await requireRole(["admin", "ventas"]);
 
   const mov = await movimientoParaFacturar(movimientoId);
   if (!mov) return { error: "Este movimiento no es una venta facturable." };
 
-  const movRow = await db.query.movimientos.findFirst({ where: eq(movimientos.id, movimientoId) });
-  if (movRow && movRow.estado !== "vigente") {
-    return { error: `Este movimiento está ${movRow.estado === "anulado" ? "anulado" : "con nota de crédito total"}.` };
-  }
-
-  const yaFacturado = await facturaDeMovimiento(movimientoId);
-  if (yaFacturado) {
-    return { error: `Ya está facturado: ${yaFacturado.tipoComprobante} N.º ${yaFacturado.numero}.` };
-  }
+  const bloqueo = await controlesPrevios(mov);
+  if (bloqueo) return bloqueo;
 
   const c = calcularComprobante(mov);
+  const puntoVenta = puntoVentaSistema();
+  let proximoNumero: number | null = null;
+  try {
+    proximoNumero = (await feCompUltimoAutorizado(puntoVenta, c.cbteTipo)) + 1;
+  } catch {
+    // Informativo: si AFIP no responde, la emisión lo vuelve a pedir.
+  }
   const docLabel = c.docTipo === 80 ? "CUIT" : c.docTipo === 96 ? "DNI" : "sin identificar";
 
   return {
     movimientoId,
     tipoComprobante: c.tipoComprobante,
+    puntoVenta,
+    proximoNumero,
     clienteNombre: mov.clienteNombre,
     clienteDoc: c.docTipo === 99 ? "Consumidor final sin identificar" : `${docLabel} ${c.docNro}`,
     clienteCondicionIva: mov.clienteCondicionIva,
@@ -148,28 +205,18 @@ export async function facturarMovimiento(movimientoId: string): Promise<ActionRe
 
 /**
  * Núcleo de la emisión, sin chequeo de rol — lo usa `facturarMovimiento`
- * (Server Action, con usuario logueado) y el webhook de Tiendanube (sin
- * sesión, `actorId: null`).
+ * (Server Action, con usuario logueado). Tienda Nube ya no factura sola
+ * (adenda v1.5 §7): sus ventas entran pendientes.
  */
-export async function facturarMovimientoComo(
+async function facturarMovimientoComo(
   movimientoId: string,
   actorId: string | null,
 ): Promise<ActionResult> {
   const mov = await movimientoParaFacturar(movimientoId);
   if (!mov) return { ok: false, error: "Este movimiento no es una venta facturable." };
 
-  const movRow = await db.query.movimientos.findFirst({ where: eq(movimientos.id, movimientoId) });
-  if (movRow && movRow.estado !== "vigente") {
-    return { ok: false, error: "Este movimiento no está vigente (anulado o con nota de crédito)." };
-  }
-
-  const yaFacturado = await facturaDeMovimiento(movimientoId);
-  if (yaFacturado) {
-    return {
-      ok: false,
-      error: `Ya está facturado: ${yaFacturado.tipoComprobante} N.º ${yaFacturado.numero} (CAE ${yaFacturado.cae}).`,
-    };
-  }
+  const bloqueo = await controlesPrevios(mov);
+  if (bloqueo) return { ok: false, error: bloqueo.error };
 
   const c = calcularComprobante(mov);
   if (c.tipoComprobante === "A" && c.docTipo !== 80) {
@@ -215,6 +262,7 @@ export async function facturarMovimientoComo(
 
   const [row] = await db.transaction(async (tx) => {
     await tx.update(movimientos).set({ clienteSnapshot: snapshot }).where(eq(movimientos.id, movimientoId));
+    await fijarEstado(tx, movimientoId, "sistema", actorId);
     return tx
       .insert(facturas)
       .values({
@@ -242,6 +290,13 @@ export async function facturarMovimientoComo(
     entidadId: row.id,
     datos: { movimientoId, tipoComprobante: c.tipoComprobante, numero: resultado.numero, cae: resultado.cae, puntoVenta },
   });
+  await registrarAuditoria({
+    actorId,
+    accion: "editar",
+    entidad: "movimiento",
+    entidadId: movimientoId,
+    datos: { campo: "estado_facturacion", de: "pendiente", a: "sistema", comprobante: numeroComprobante(c.tipoComprobante, puntoVenta, resultado.numero!) },
+  });
 
   const envio = await enviarFacturaPorMail(row.id);
 
@@ -268,26 +323,6 @@ export async function reenviarFactura(
   const res = await enviarFacturaPorMail(facturaId);
   revalidatePath("/movimientos");
   return res.ok ? { ok: true } : { ok: false, error: res.error ?? "No se pudo enviar." };
-}
-
-/**
- * Versión "no explota" de `facturarMovimientoComo`, para llamar con
- * `after()` tras crear una venta sin sesión (ej. pedido de Tiendanube). Si
- * algo falla (AFIP, mail, datos del cliente) no rompe nada — la venta ya
- * quedó cargada; el movimiento sigue apareciendo en Movimientos con el
- * botón "Facturar" para resolverlo a mano.
- */
-export async function facturarYEnviarSeguro(movimientoId: string): Promise<void> {
-  try {
-    const res = await facturarMovimientoComo(movimientoId, null);
-    if (!res.ok) {
-      console.error("auto-facturar (after):", res.error);
-    } else if (!res.enviada) {
-      console.error("auto-facturar: factura emitida pero no se pudo enviar:", res.envioError);
-    }
-  } catch (e) {
-    console.error("auto-facturar (after):", e);
-  }
 }
 
 /* ───────────────────────── Notas de crédito (adenda v1.3 §3) ───────────────────────── */
@@ -352,7 +387,7 @@ export async function emitirNotaCredito(
 
   const factura = await facturaDeMovimiento(movimientoId);
   if (!factura) return { ok: false, error: "Este movimiento no tiene factura emitida." };
-  if (!factura.cae) return { ok: false, error: "Esta factura no tiene CAE (es externa) — no se puede notar desde acá." };
+  if (!factura.cae) return { ok: false, error: "Esta factura es externa (emitida en ARCA por fuera): la nota de crédito también se hace en ARCA." };
 
   const saldo = await saldoFactura(factura.id);
   const importe = input.modalidad === "total" ? saldo : round2(input.importe ?? 0);
@@ -513,58 +548,163 @@ export async function emitirNotaCredito(
   };
 }
 
-/* ───────────────────────── Facturas externas (adenda v1.3 §9.9) ───────────────────────── */
+/* ─────────────── Estado de facturación y facturas externas (adenda v1.5) ─────────────── */
 
-export type InputFacturaExterna = {
-  tipoComprobante: "A" | "B";
-  puntoVenta: number;
-  numero: number;
-};
+export type EstadoResult = { ok: true } | { ok: false; error: string; errores?: string[]; aviso?: string | null };
 
-/** Registra como ya facturada (fuera del sistema) una venta previa a la integración. */
-export async function marcarFacturaExterna(
+const pdfPathValido = (p: string) => /^\d{4}-\d{2}\/[0-9a-f-]{36}\.pdf$/.test(p);
+
+/** URL firmada para subir el PDF de una factura externa directo del navegador (máx. 10 MB). */
+export async function prepararPdfExterna(meta: {
+  nombre: string;
+  tamano: number;
+  tipoMime?: string | null;
+}): Promise<{ ok: true; path: string; token: string } | { ok: false; error: string }> {
+  await requireRole(["admin", "ventas"]);
+  const err = validarPdf(meta);
+  if (err) return { ok: false, error: err };
+  const path = `${new Date().toISOString().slice(0, 7)}/${randomUUID()}.pdf`;
+  const { data, error } = await createAdminClient().storage.from(BUCKET_FACTURAS).createSignedUploadUrl(path);
+  if (error || !data) return { ok: false, error: `No se pudo preparar la subida: ${error?.message ?? "sin datos"}` };
+  return { ok: true, path, token: data.token };
+}
+
+/** Verifica que el PDF quedó de verdad en el bucket (no confía en la ruta que manda el cliente). */
+export async function pdfSubido(path: string | null | undefined): Promise<boolean> {
+  if (!path || !pdfPathValido(path)) return false;
+  const [carpeta, archivo] = path.split("/");
+  const { data } = await createAdminClient().storage.from(BUCKET_FACTURAS).list(carpeta, { search: archivo, limit: 1 });
+  return Boolean(data?.some((o) => o.name === archivo));
+}
+
+async function estadoActual(movimientoId: string) {
+  const mov = await db.query.movimientos.findFirst({
+    where: eq(movimientos.id, movimientoId),
+    columns: { tipo: true, estado: true, estadoFacturacion: true },
+  });
+  return mov ?? null;
+}
+
+function revalidarEstado(movimientoId: string) {
+  revalidatePath("/movimientos");
+  revalidatePath(`/movimientos/${movimientoId}`);
+  revalidatePath("/finanzas");
+  revalidatePath("/");
+}
+
+/**
+ * "Ya está facturada en ARCA" (§3.3): desde Pendiente o Sin comprobante pasa a
+ * Facturada afuera; si ya era externa, corrige el número (error de tipeo).
+ */
+export async function registrarFacturaExterna(
   movimientoId: string,
-  input: InputFacturaExterna,
-): Promise<ActionResult> {
-  const user = await requireRole(["admin"]);
+  input: FacturaExternaInput & { pdfPath?: string | null },
+): Promise<EstadoResult> {
+  const user = await requireRole(["admin", "ventas"]);
+  const parsed = facturaExternaInput.safeParse(input);
+  if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Datos inválidos." };
+  const d = parsed.data;
 
-  const mov = await movimientoParaFacturar(movimientoId);
-  if (!mov) return { ok: false, error: "Este movimiento no es una venta facturable." };
+  const mov = await estadoActual(movimientoId);
+  if (!mov) return { ok: false, error: "No encontré el movimiento." };
+  if (mov.estado !== "vigente") return { ok: false, error: "El movimiento no está vigente." };
+  const de = mov.estadoFacturacion as EstadoFacturacion | null;
+  const corrigiendo = de === "externa";
+  if (!corrigiendo && !transicionValida(de, "externa")) {
+    return {
+      ok: false,
+      error: de === "sistema" ? "Ya tiene factura del sistema: cargar otra saldría doble." : "Esta venta no admite factura externa.",
+    };
+  }
+  const pdfPath = input.pdfPath ? ((await pdfSubido(input.pdfPath)) ? input.pdfPath : null) : undefined;
+  if (input.pdfPath && !pdfPath) return { ok: false, error: "No se encontró el PDF subido. Probá adjuntarlo de nuevo." };
 
-  const yaFacturado = await facturaDeMovimiento(movimientoId);
-  if (yaFacturado) return { ok: false, error: "Este movimiento ya tiene un comprobante." };
+  const anterior = corrigiendo
+    ? await db.query.facturas.findFirst({
+        where: and(eq(facturas.movimientoId, movimientoId), eq(facturas.origen, "externa")),
+        columns: { tipoComprobante: true, puntoVenta: true, numero: true, fechaEmision: true },
+      })
+    : null;
 
-  const c = calcularComprobante(mov);
+  try {
+    const res = await db.transaction(async (tx) => {
+      const cli = await clienteDeMovimiento(tx, movimientoId);
+      const v = await validarExterna(tx, movimientoId, d, cli);
+      if (v.errores.length) return { ok: false as const, error: v.errores[0], errores: v.errores, aviso: v.aviso };
+      await guardarExterna(tx, movimientoId, d, user.id, pdfPath);
+      if (!corrigiendo) await fijarEstado(tx, movimientoId, "externa", user.id);
+      await reasentarVenta(tx, movimientoId, user.id);
+      return { ok: true as const };
+    });
+    if (!res.ok) return res;
+  } catch (e) {
+    if (String(e).includes("facturas_comprobante_unico")) {
+      return { ok: false, error: `La ${numeroComprobante(d.tipoComprobante, d.puntoVenta, d.numero)} ya está cargada en otra venta.` };
+    }
+    throw e;
+  }
 
-  const [row] = await db
-    .insert(facturas)
-    .values({
-      movimientoId,
-      puntoVenta: input.puntoVenta,
-      tipoComprobante: input.tipoComprobante,
-      codigoComprobante: input.tipoComprobante === "A" ? CBTE_TIPO.facturaA : CBTE_TIPO.facturaB,
-      numero: input.numero,
-      docTipo: c.docTipo,
-      docNro: c.docNro,
-      importeNeto: String(mov.importeNeto),
-      importeIva: String(mov.importeIva),
-      importeTotal: String(mov.importeTotal),
-      origen: "externa",
-      emitidoPor: user.id,
-    })
-    .returning({ id: facturas.id });
-
+  const nuevo = numeroComprobante(d.tipoComprobante, d.puntoVenta, d.numero);
   await registrarAuditoria({
     actorId: user.id,
-    accion: "crear",
-    entidad: "factura",
-    entidadId: row.id,
-    datos: { movimientoId, tipoComprobante: input.tipoComprobante, numero: input.numero, origen: "externa" },
+    accion: "editar",
+    entidad: "movimiento",
+    entidadId: movimientoId,
+    datos: corrigiendo
+      ? {
+          campo: "factura_externa",
+          antes: anterior ? numeroComprobante(anterior.tipoComprobante, anterior.puntoVenta, anterior.numero) : null,
+          despues: nuevo,
+          fechaAntes: anterior?.fechaEmision ?? null,
+          fechaDespues: d.fechaEmision,
+        }
+      : { campo: "estado_facturacion", de, a: "externa", comprobante: nuevo, fechaEmision: d.fechaEmision, pdf: Boolean(pdfPath) },
   });
+  revalidarEstado(movimientoId);
+  return { ok: true };
+}
 
-  revalidatePath("/movimientos");
+/** Cambio de estado sin comprobante de por medio: Sin comprobante ⇄ Pendiente (D-34). */
+async function cambiarEstado(movimientoId: string, a: "sin_comprobante" | "pendiente"): Promise<EstadoResult> {
+  const user = await requireRole(["admin", "ventas"]);
+  const mov = await estadoActual(movimientoId);
+  if (!mov) return { ok: false, error: "No encontré el movimiento." };
+  if (mov.estado !== "vigente") return { ok: false, error: "El movimiento no está vigente." };
+  const de = mov.estadoFacturacion as EstadoFacturacion | null;
+  if (!transicionValida(de, a)) {
+    const motivo =
+      de === "externa"
+        ? "Ya tiene una factura externa: no puede quedar sin comprobante."
+        : de === "sistema"
+          ? "Ya tiene factura del sistema: solo se corrige con nota de crédito."
+          : `No se puede pasar de "${de ? ESTADO_FACTURACION_LABEL[de] : "—"}" a "${ESTADO_FACTURACION_LABEL[a]}".`;
+    return { ok: false, error: motivo };
+  }
+  await db.transaction(async (tx) => {
+    await fijarEstado(tx, movimientoId, a, user.id);
+    await reasentarVenta(tx, movimientoId, user.id);
+  });
+  await registrarAuditoria({
+    actorId: user.id,
+    accion: "editar",
+    entidad: "movimiento",
+    entidadId: movimientoId,
+    datos: { campo: "estado_facturacion", de, a },
+  });
+  revalidarEstado(movimientoId);
+  return { ok: true };
+}
 
-  return { ok: true, id: row.id, cae: "", numero: input.numero, tipoComprobante: input.tipoComprobante, enviada: false };
+/** "No lleva comprobante" (§3.4): sigue sumando en Reportes; en Finanzas sin IVA débito. */
+export async function marcarSinComprobante(movimientoId: string): Promise<EstadoResult> {
+  z.uuid().parse(movimientoId);
+  return cambiarEstado(movimientoId, "sin_comprobante");
+}
+
+/** "Volver a pendiente": reaparece el botón Facturar. */
+export async function volverAPendiente(movimientoId: string): Promise<EstadoResult> {
+  z.uuid().parse(movimientoId);
+  return cambiarEstado(movimientoId, "pendiente");
 }
 
 function mapConditionIva(c: string | null): number {

@@ -78,6 +78,13 @@
       "when": 1796868551060,
       "tag": "0010_clientes_v1_4",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796872154200,
+      "tag": "0011_estado_facturacion",
+      "breakpoints": true
     }
   ]
 }

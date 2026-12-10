@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 
+import { puntoVentaSistema } from "@/features/afip/lib/estado";
 import { listLotes } from "@/features/insumos/queries";
 import {
   listClientesActivos,
@@ -62,6 +63,7 @@ export default async function NuevoMovimientoPage({
         clientes={clientes}
         lotes={lotes}
         precios={precios}
+        puntoVentaSistema={puntoVentaSistema()}
         pre={
           original
             ? undefined

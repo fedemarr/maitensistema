@@ -1,6 +1,6 @@
 import "server-only";
 
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 
 import { db } from "@/db";
 import {
@@ -9,6 +9,7 @@ import {
   bajasInsumo,
   ccMovimientos,
   comprasInsumo,
+  facturas,
   movimientoItems,
   movimientos,
   ordenesProduccion,
@@ -125,7 +126,7 @@ export async function generarAsientoMovimiento(
 ): Promise<string | null> {
   const mov = await tx.query.movimientos.findFirst({
     where: eq(movimientos.id, movimientoId),
-    columns: { tipo: true, fecha: true, medioPago: true },
+    columns: { tipo: true, fecha: true, medioPago: true, estadoFacturacion: true },
   });
   if (!mov) throw new Error("No encontré el movimiento.");
   if (mov.tipo === "produccion") return null;
@@ -155,7 +156,16 @@ export async function generarAsientoMovimiento(
   costoTotal = redondear(costoTotal);
   totalNeto = redondear(totalNeto);
 
-  const desc = `${TIPO_LABEL[tipo]} ${movimientoId.slice(0, 8)}`;
+  // Adenda v1.5 §5: la externa lleva su número como referencia.
+  let refComprobante = "";
+  if (mov.estadoFacturacion === "externa") {
+    const f = await tx.query.facturas.findFirst({
+      where: and(eq(facturas.movimientoId, movimientoId), eq(facturas.origen, "externa")),
+      columns: { tipoComprobante: true, puntoVenta: true, numero: true },
+    });
+    if (f) refComprobante = ` · Fact. ${f.tipoComprobante} ${String(f.puntoVenta).padStart(5, "0")}-${String(f.numero).padStart(8, "0")} (ext.)`;
+  }
+  const desc = `${TIPO_LABEL[tipo]} ${movimientoId.slice(0, 8)}${refComprobante}`;
   const ref = { movimientoId };
   const base = { fecha: mov.fecha, descripcion: desc, origen: "movimiento", creadorId, ref };
 
@@ -165,7 +175,11 @@ export async function generarAsientoMovimiento(
       regla.consig === "vender"
         ? CUENTAS.mercaderiaConsignacion
         : CUENTAS.mercaderia;
-    const iva = redondear(totalNeto * 0.21);
+    // Adenda v1.5 §5 / D-36: "sin comprobante" no genera IVA débito — Caja/Deudores
+    // contra Ventas por el neto. Pendiente, sistema y externa: con IVA (la pendiente
+    // se trata como la que se va a facturar; si después se marca sin comprobante, se
+    // regenera el asiento — reasentarVenta).
+    const iva = mov.estadoFacturacion === "sin_comprobante" ? 0 : redondear(totalNeto * 0.21);
     const totalConIva = redondear(totalNeto + iva);
     const cuentaCobro =
       mov.medioPago === "credito"
@@ -178,7 +192,7 @@ export async function generarAsientoMovimiento(
         { codigo: cuentaMerc, debe: 0, haber: costoTotal, concepto: "Baja de mercadería" },
         { codigo: cuentaCobro, debe: totalConIva, haber: 0 },
         { codigo: CUENTAS.ventas, debe: 0, haber: totalNeto },
-        { codigo: CUENTAS.ivaDebitoFiscal, debe: 0, haber: iva },
+        ...(iva ? [{ codigo: CUENTAS.ivaDebitoFiscal, debe: 0, haber: iva }] : []),
       ],
     });
   }

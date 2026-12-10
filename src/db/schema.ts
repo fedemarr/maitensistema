@@ -509,6 +509,14 @@ export const movimientos = pgTable("movimientos", {
   /** Nombre/CUIT/condición IVA del cliente al momento de facturar (adenda
    * v1.3 D-25) — congela lo que ARCA autorizó aunque el maestro cambie después. */
   clienteSnapshot: text("cliente_snapshot"),
+  /** Adenda v1.5: "pendiente" | "sistema" | "externa" | "sin_comprobante";
+   * null en los tipos que no son venta. Ver features/movimientos/lib/facturacion.ts. */
+  estadoFacturacion: text("estado_facturacion"),
+  /** Quién y cuándo fijó el estado actual (lo muestra la columna Comprobante). */
+  facturacionPor: uuid("facturacion_por").references(() => perfiles.id, {
+    onDelete: "set null",
+  }),
+  facturacionEn: timestamp("facturacion_en", { withTimezone: true }),
   creadoPor: uuid("creado_por").references(() => perfiles.id, {
     onDelete: "set null",
   }),
@@ -711,13 +719,15 @@ export const integraciones = pgTable("integraciones", {
  * crédito (NCA/NCB) apuntando al mismo movimiento. El CAE es lo que ARCA
  * autorizó; no se puede "deshacer", se corrige con una NC (adenda v1.3 §3).
  */
-export const facturas = pgTable("facturas", {
+export const facturas = pgTable(
+  "facturas",
+  {
   id: uuid("id").primaryKey().defaultRandom(),
   movimientoId: uuid("movimiento_id")
     .notNull()
     .references(() => movimientos.id, { onDelete: "restrict" }),
   puntoVenta: integer("punto_venta").notNull(),
-  /** "A" | "B" | "NCA" | "NCB". */
+  /** "A" | "B" | "C" (solo externas) | "NCA" | "NCB". */
   tipoComprobante: text("tipo_comprobante").notNull(),
   /** Código AFIP: 1=Factura A, 6=Factura B, 3=NC A, 8=NC B. */
   codigoComprobante: integer("codigo_comprobante").notNull(),
@@ -736,7 +746,7 @@ export const facturas = pgTable("facturas", {
     (): AnyPgColumn => facturas.id,
     { onDelete: "set null" },
   ),
-  /** "sistema" (emitida acá) | "externa" (facturada antes de la integración, §9.9). */
+  /** "sistema" (emitida acá) | "externa" (emitida en ARCA por fuera, adenda v1.5 §3.3). */
   origen: text("origen").notNull().default("sistema"),
   motivo: text("motivo"),
   emitidoPor: uuid("emitido_por").references(() => perfiles.id, {
@@ -748,8 +758,17 @@ export const facturas = pgTable("facturas", {
   enviadoA: text("enviado_a"),
   /** Motivo si el envío falló (sin email, error del proveedor, etc.). */
   envioError: text("envio_error"),
+  /** Externa (adenda v1.5 §3.3): fecha de emisión en ARCA y PDF opcional
+   * (bucket privado "facturas-externas"). */
+  fechaEmision: date("fecha_emision"),
+  pdfPath: text("pdf_path"),
   ...timestamps,
-});
+  },
+  (t) => [
+    // D-35: tipo + punto de venta + número no se repite.
+    uniqueIndex("facturas_comprobante_unico").on(t.tipoComprobante, t.puntoVenta, t.numero),
+  ],
+);
 
 /* ── Auditoría ─────────────────────────────────────────────── */
 

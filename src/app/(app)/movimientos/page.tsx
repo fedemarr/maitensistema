@@ -1,19 +1,27 @@
 import Link from "next/link";
 
 import { Button } from "@/components/ui/button";
+import { puntoVentaSistema } from "@/features/afip/lib/estado";
 import { listMovimientos } from "@/features/movimientos/queries";
 import { puedeEscribir, requireUser } from "@/lib/auth";
 
-import { MovimientosHistorial } from "./_components/movimientos-historial";
+import { MovimientosHistorial, type FiltroRapido } from "./_components/movimientos-historial";
 
 export const metadata = { title: "Movimientos — Maitén" };
 
-export default async function MovimientosPage() {
-  const user = await requireUser();
-  const rows = await listMovimientos();
+const RAPIDOS: FiltroRapido[] = ["todos", "pendientes", "facturadas", "sin"];
+
+export default async function MovimientosPage({
+  searchParams,
+}: {
+  /** `?fact=pendientes` — el contador de Inicio lleva a la lista ya filtrada (adenda v1.5 §3.5). */
+  searchParams: Promise<{ fact?: string }>;
+}) {
+  const [user, rows, sp] = await Promise.all([requireUser(), listMovimientos(), searchParams]);
+  const filtroInicial = RAPIDOS.includes(sp.fact as FiltroRapido) ? (sp.fact as FiltroRapido) : "todos";
 
   return (
-    <div className="mx-auto max-w-6xl space-y-4">
+    <div className="mx-auto max-w-7xl space-y-4">
       <div className="flex items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold">Movimientos</h1>
@@ -36,7 +44,13 @@ export default async function MovimientosPage() {
         </p>
       ) : null}
 
-      <MovimientosHistorial rows={rows} />
+      <MovimientosHistorial
+        key={filtroInicial}
+        rows={rows}
+        puedeEscribir={puedeEscribir(user.rol)}
+        puntoVentaSistema={puntoVentaSistema()}
+        filtroInicial={filtroInicial}
+      />
     </div>
   );
 }

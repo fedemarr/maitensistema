@@ -199,7 +199,7 @@ export async function fichaCliente(id: string) {
         comprobante: sql<string | null>`(
           select f.tipo_comprobante || ' ' || lpad(f.punto_venta::text, 5, '0') || '-' || lpad(f.numero::text, 8, '0')
           from ${facturas} f
-          where f.movimiento_id = ${movimientos.id} and f.tipo_comprobante in ('A', 'B')
+          where f.movimiento_id = ${movimientos.id} and f.tipo_comprobante in ('A', 'B', 'C')
           order by f.created_at desc limit 1
         )`,
       })
