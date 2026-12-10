@@ -34,8 +34,8 @@ const NAV: { seccion: string; items: Item[] }[] = [
     items: [
       { href: "/", label: "Inicio", icon: LayoutDashboardIcon },
       { href: "/movimientos", label: "Movimientos", icon: ArrowLeftRightIcon },
-      { href: "/facturacion", label: "Facturaci?n", icon: BookOpenIcon },
-      { href: "/tesoreria", label: "Tesorer?a", icon: LandmarkIcon },
+      { href: "/facturacion", label: "Facturación", icon: BookOpenIcon },
+      { href: "/tesoreria", label: "Tesorería", icon: LandmarkIcon },
       { href: "/produccion", label: "Producción", icon: FactoryIcon },
       { href: "/stock", label: "Stock", icon: BoxesIcon },
       {
@@ -116,6 +116,7 @@ export function SideNav({ onNavigate }: { onNavigate?: () => void }) {
                 <li key={it.href}>
                   <Link
                     href={it.href}
+                    prefetch={false}
                     onClick={onNavigate}
                     aria-current={active ? "page" : undefined}
                     className={cn(
