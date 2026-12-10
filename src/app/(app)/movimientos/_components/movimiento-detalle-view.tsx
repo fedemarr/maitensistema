@@ -24,6 +24,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
+import { parPrecio } from "@/features/afip/importes";
 import { ComprobanteCelda } from "@/features/afip/_components/comprobante-celda";
 import { NotaCreditoDialog } from "@/features/afip/_components/nota-credito-dialog";
 import {
@@ -279,7 +280,9 @@ function FormularioEdicion({
       key: i.id,
       productoId: i.productoId,
       cantidad: String(i.cantidad),
-      precio: i.precioNeto ?? "",
+      ...(i.precioAncla === "bruto" && i.precioBruto
+        ? parPrecio("bruto", i.precioBruto)
+        : parPrecio("neto", i.precioNeto ?? "")),
     })),
   );
   const [saving, startSaving] = useTransition();
@@ -303,6 +306,8 @@ function FormularioEdicion({
           productoId: i.productoId,
           cantidad: Number(i.cantidad || 0),
           precioNeto: pidePrecio ? Number(i.precio || 0) : undefined,
+          precioBruto: pidePrecio && i.bruto ? Number(i.bruto) : undefined,
+          precioAncla: pidePrecio ? i.ancla : undefined,
         })),
       });
       if (!res.ok) {
@@ -420,7 +425,7 @@ function FormularioEdicion({
             onClick={() =>
               setItems((is) => [
                 ...is,
-                { key: crypto.randomUUID(), productoId: productos[0]?.id ?? "", cantidad: "1", precio: "" },
+                { key: crypto.randomUUID(), productoId: productos[0]?.id ?? "", cantidad: "1", ...parPrecio("neto", "") },
               ])
             }
           >
@@ -428,7 +433,7 @@ function FormularioEdicion({
           </Button>
         </div>
         {items.map((it, idx) => (
-          <div key={it.key} className="grid gap-2 sm:grid-cols-[1fr_7rem_9rem_auto]">
+          <div key={it.key} className="grid gap-2 sm:grid-cols-[1fr_6rem_8rem_8rem_auto]">
             <Select
               items={prodItems}
               value={it.productoId || null}
@@ -455,17 +460,39 @@ function FormularioEdicion({
               }
             />
             {pidePrecio ? (
-              <Input
-                type="number"
-                step="any"
-                placeholder="Precio neto / u"
-                value={it.precio}
-                onChange={(e) =>
-                  setItems((is) => is.map((x) => (x.key === it.key ? { ...x, precio: e.target.value } : x)))
-                }
-              />
+              <>
+                <Input
+                  type="number"
+                  step="any"
+                  placeholder="Neto / u"
+                  title="Precio neto / u"
+                  className={it.ancla !== "neto" ? "text-muted-foreground" : undefined}
+                  value={it.precio}
+                  onChange={(e) =>
+                    setItems((is) =>
+                      is.map((x) => (x.key === it.key ? { ...x, ...parPrecio("neto", e.target.value) } : x)),
+                    )
+                  }
+                />
+                <Input
+                  type="number"
+                  step="any"
+                  placeholder="Con IVA / u"
+                  title="Precio con IVA / u"
+                  className={it.ancla !== "bruto" ? "text-muted-foreground" : undefined}
+                  value={it.bruto}
+                  onChange={(e) =>
+                    setItems((is) =>
+                      is.map((x) => (x.key === it.key ? { ...x, ...parPrecio("bruto", e.target.value) } : x)),
+                    )
+                  }
+                />
+              </>
             ) : (
-              <span />
+              <>
+                <span />
+                <span />
+              </>
             )}
             {items.length > 1 ? (
               <button
@@ -552,7 +579,8 @@ function VistaSoloLectura({
             <li key={it.id} className="flex items-center justify-between gap-2 px-3 py-2">
               <span>
                 {it.cantidad}× {it.producto}
-                {it.precioNeto ? ` · ${fmtMoney(it.precioNeto)}/u` : ""}
+                {it.precioNeto ? ` · ${fmtMoney(it.precioNeto)}/u neto` : ""}
+                {it.precioBruto ? ` · ${fmtMoney(it.precioBruto)}/u c/IVA` : ""}
               </span>
               {esAdmin && detalle.estado === "vigente" && it.lotes.length === 1 ? (
                 <ReasignarLote item={it} lotes={lotes} />

@@ -3,12 +3,14 @@ import "server-only";
 import PDFDocument from "pdfkit";
 import QRCode from "qrcode";
 
+import { discriminaIva, precioUnitario, renglonBruto, renglonNeto, round2 } from "../importes";
 import type { FacturaCompleta } from "../queries";
 
 /** Datos fijos del emisor (Maitén Pets). No cambian; no hace falta env var. */
 const EMISOR = {
+  nombreComercial: "MAITEN PETS",
   razonSocial: "MAITEN PETS",
-  cuit: "30-71869690-5",
+  cuit: "30718696905",
   domicilio: "Araoz 733 Piso:8 Dpto:A - Ciudad de Buenos Aires",
   condicionIva: "IVA Responsable Inscripto",
   ingresosBrutos: "30-71869690-5",
@@ -27,15 +29,16 @@ function fmtFechaCorta(iso: string): string {
   return `${d}/${m}/${y}`;
 }
 
-function fmtMoney(n: number): string {
-  return n.toLocaleString("es-AR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+/** Como Comprobantes en línea: coma decimal, sin separador de miles ("175800,00"). */
+function num(n: number): string {
+  return n.toFixed(2).replace(".", ",");
 }
 
 async function qrDataUrl(f: FacturaCompleta): Promise<string> {
   const payload = {
     ver: 1,
     fecha: f.fecha,
-    cuit: 30718696905,
+    cuit: Number(EMISOR.cuit),
     ptoVta: f.puntoVenta,
     tipoCmp: f.codigoComprobante,
     nroCmp: f.numero,
@@ -52,151 +55,190 @@ async function qrDataUrl(f: FacturaCompleta): Promise<string> {
   return QRCode.toDataURL(url, { margin: 1, width: 200 });
 }
 
-/** Arma el PDF de un comprobante ya emitido (factura o NC, con CAE) en formato AFIP. */
+type Renglon = { codigo: string; producto: string; cantidad: number; unit: number; subtotal: number };
+
+/** Renglones según el tipo (adenda v1.7 §3): B/C con IVA incluido, A en neto. */
+function renglones(f: FacturaCompleta, conIvaDiscriminado: boolean): Renglon[] {
+  const rs = f.items.map((it) => ({
+    codigo: it.sku,
+    producto: it.producto,
+    cantidad: Math.abs(it.cantidad),
+    unit: precioUnitario(it, conIvaDiscriminado),
+    subtotal: conIvaDiscriminado ? renglonNeto(it) : renglonBruto(it),
+  }));
+  // NC parcial: el importe no es la suma de los ítems de la venta → un renglón por el ajuste.
+  const esNc = f.tipoComprobante.startsWith("NC");
+  const base = conIvaDiscriminado ? f.importeNeto : f.importeTotal;
+  const suma = round2(rs.reduce((a, r) => a + r.subtotal, 0));
+  if (esNc && Math.abs(suma - base) > 0.01) {
+    const ref = f.asociado
+      ? `${f.asociado.tipoComprobante} ${String(f.asociado.puntoVenta).padStart(5, "0")}-${String(f.asociado.numero).padStart(8, "0")}`
+      : "";
+    return [{ codigo: "", producto: `Ajuste s/ ${ref}${f.motivo ? ` · ${f.motivo}` : ""}`, cantidad: 1, unit: base, subtotal: base }];
+  }
+  return rs;
+}
+
+/**
+ * PDF de un comprobante con CAE (factura o NC), con el formato de Comprobantes en
+ * línea de ARCA (adenda v1.7 §4, D-47): una plantilla por letra que solo cambia la
+ * forma de mostrar el IVA. Sin logo de ARCA (no es obligatorio).
+ */
 export async function pdfFactura(f: FacturaCompleta): Promise<Buffer> {
-  const doc = new PDFDocument({ size: "A4", margin: 40 });
+  const doc = new PDFDocument({ size: "A4", margin: 20 });
   const chunks: Buffer[] = [];
   doc.on("data", (c) => chunks.push(c));
   const done = new Promise<Buffer>((resolve) => doc.on("end", () => resolve(Buffer.concat(chunks))));
 
-  const W = doc.page.width - 80; // ancho útil
+  const X = 20;
+  const W = doc.page.width - 40; // 555
+  const mid = X + W / 2;
   const esNc = f.tipoComprobante.startsWith("NC");
-  const letra = f.tipoComprobante.slice(-1); // "A" | "B" (de "A"/"B"/"NCA"/"NCB")
+  const letra = f.tipoComprobante.slice(-1); // "A" | "B" | "C"
+  const conIvaDiscriminado = discriminaIva(f.tipoComprobante);
   const titulo = esNc ? "NOTA DE CRÉDITO" : "FACTURA";
+  doc.lineWidth(0.8);
 
-  // ── Encabezado ──
-  doc.font("Helvetica-Bold").fontSize(16).text(EMISOR.razonSocial, 40, 40);
-  doc.font("Helvetica").fontSize(9).text(EMISOR.domicilio, 40, 60);
-  doc.text(`Condición frente al IVA: ${EMISOR.condicionIva}`, 40, 74);
+  const label = (t: string, v: string, x: number, y: number, opts: { width?: number; boldValue?: boolean } = {}) => {
+    doc.font("Helvetica-Bold").fontSize(8).text(`${t} `, x, y, { continued: true, width: opts.width });
+    doc.font(opts.boldValue ? "Helvetica-Bold" : "Helvetica").text(v);
+  };
 
-  const boxX = 380;
-  doc.rect(boxX, 40, 175, 70).stroke();
-  doc.font("Helvetica-Bold").fontSize(20).text(letra, boxX, 46, { width: 175, align: "center" });
-  doc.font("Helvetica").fontSize(8).text(`COD. ${f.codigoComprobante.toString().padStart(2, "0")}`, boxX, 70, {
-    width: 175,
+  // ── ORIGINAL ──
+  doc.rect(X, 20, W, 24).stroke();
+  doc.font("Helvetica-Bold").fontSize(13).text("ORIGINAL", X, 26, { width: W, align: "center" });
+
+  // ── Encabezado: emisor | letra | comprobante ──
+  const hY = 44;
+  const hH = 118;
+  doc.rect(X, hY, W, hH).stroke();
+  doc.moveTo(mid, hY + 42).lineTo(mid, hY + hH).stroke();
+  doc.rect(mid - 22, hY, 44, 42).fillAndStroke("#ffffff", "#000000");
+  doc.fillColor("#000000").font("Helvetica-Bold").fontSize(24).text(letra, mid - 22, hY + 4, { width: 44, align: "center" });
+  doc.font("Helvetica-Bold").fontSize(6.5).text(`COD. ${String(f.codigoComprobante).padStart(3, "0")}`, mid - 22, hY + 31, {
+    width: 44,
     align: "center",
   });
-  doc.font("Helvetica-Bold").fontSize(11).text(titulo, boxX, 88, { width: 175, align: "center" });
 
-  doc.font("Helvetica").fontSize(9);
-  doc.text(
-    `Punto de Venta: ${String(f.puntoVenta).padStart(5, "0")}   Comp. N.º: ${String(f.numero).padStart(8, "0")}`,
-    40,
-    100,
-  );
-  doc.text(`Fecha de Emisión: ${fmtFechaCorta(f.fecha)}`, 40, 114);
-  doc.text(`CUIT: ${EMISOR.cuit}`, 40, 128);
-  doc.text(`Ingresos Brutos: ${EMISOR.ingresosBrutos}`, 40, 142);
-  doc.text(`Inicio de Actividades: ${EMISOR.inicioActividades}`, 40, 156);
+  doc.font("Helvetica-Bold").fontSize(12).text(EMISOR.nombreComercial, X + 10, hY + 18, { width: W / 2 - 50, align: "center" });
+  label("Razón Social:", EMISOR.razonSocial, X + 8, hY + 52, { width: W / 2 - 20 });
+  label("Domicilio Comercial:", EMISOR.domicilio, X + 8, hY + 70, { width: W / 2 - 20 });
+  label("Condición frente al IVA:", EMISOR.condicionIva, X + 8, hY + 98, { width: W / 2 - 20, boldValue: true });
 
-  doc.moveTo(40, 178).lineTo(40 + W, 178).stroke();
+  const rx = mid + 30;
+  doc.font("Helvetica-Bold").fontSize(esNc ? 16 : 20).text(titulo, rx, hY + 10);
+  label("Punto de Venta:", String(f.puntoVenta).padStart(5, "0"), rx, hY + 42, { boldValue: true });
+  label("Comp. Nro:", String(f.numero).padStart(8, "0"), rx + 120, hY + 42, { boldValue: true });
+  label("Fecha de Emisión:", fmtFechaCorta(f.fecha), rx, hY + 56, { boldValue: true });
+  label("CUIT:", EMISOR.cuit, rx, hY + 78);
+  label("Ingresos Brutos:", EMISOR.ingresosBrutos, rx, hY + 90);
+  label("Fecha de Inicio de Actividades:", EMISOR.inicioActividades, rx, hY + 102);
 
   // ── Receptor ──
-  const docLabel = f.docTipo === 80 ? "CUIT" : f.docTipo === 96 ? "DNI" : "Documento";
-  doc.font("Helvetica-Bold").fontSize(9).text("Datos del receptor", 40, 188);
-  doc.font("Helvetica").fontSize(9);
-  doc.text(`Apellido y Nombre / Razón Social: ${f.clienteNombre ?? "Consumidor Final"}`, 40, 202);
-  doc.text(
-    `${docLabel}: ${f.docTipo === 99 ? "—" : f.docNro}   ·   Condición frente al IVA: ${
-      CONDICION_IVA_LABEL[f.clienteCondicionIva ?? "consumidor_final"]
-    }`,
-    40,
-    216,
+  const rY = hY + hH + 4;
+  const rH = 56;
+  doc.rect(X, rY, W, rH).stroke();
+  const docLabel = f.docTipo === 80 ? "CUIT:" : f.docTipo === 96 ? "DNI:" : "Doc.:";
+  label(docLabel, f.docTipo === 99 ? "—" : f.docNro, X + 6, rY + 6);
+  label("Apellido y Nombre / Razón Social:", (f.clienteNombre ?? "Consumidor Final").toUpperCase(), X + 200, rY + 6, {
+    width: W - 206,
+  });
+  label(
+    "Condición frente al IVA:",
+    CONDICION_IVA_LABEL[f.clienteCondicionIva ?? "consumidor_final"] ?? "Consumidor Final",
+    X + 6,
+    rY + 22,
   );
-
-  let y = 236;
-  if (f.clienteDomicilio) {
-    doc.text(`Domicilio: ${f.clienteDomicilio}`, 40, 230);
-    y += 14;
-  }
+  // Domicilio del receptor: el fiscal congelado al emitir; si no hay, se omite (no se inventa).
+  if (f.clienteDomicilio) label("Domicilio:", f.clienteDomicilio, X + 270, rY + 22, { width: W - 276 });
+  if (f.condicionVenta) label("Condición de venta:", f.condicionVenta, X + 6, rY + 40);
   if (f.asociado) {
-    doc.font("Helvetica").fontSize(8).text(
-      `Comprobante que corrige: ${f.asociado.tipoComprobante} ${String(f.asociado.puntoVenta).padStart(5, "0")}-${String(f.asociado.numero).padStart(8, "0")}`,
-      40,
-      y + 6,
+    label(
+      "Comprobante asociado:",
+      `${f.asociado.tipoComprobante} ${String(f.asociado.puntoVenta).padStart(5, "0")}-${String(f.asociado.numero).padStart(8, "0")}`,
+      X + 270,
+      rY + 40,
     );
-    y += 20;
-  }
-  doc.moveTo(40, y).lineTo(40 + W, y).stroke();
-
-  // ── Ítems ──
-  y += 12;
-  doc.font("Helvetica-Bold").fontSize(8);
-  doc.text("Código", 40, y, { width: 70 });
-  doc.text("Producto / Servicio", 110, y, { width: 220 });
-  doc.text("Cant.", 335, y, { width: 40, align: "right" });
-  doc.text("Precio Unit.", 380, y, { width: 70, align: "right" });
-  doc.text("Subtotal", 460, y, { width: 80, align: "right" });
-  y += 14;
-  doc.moveTo(40, y).lineTo(40 + W, y).stroke();
-  y += 6;
-
-  doc.font("Helvetica").fontSize(8);
-  for (const it of f.items) {
-    const subtotal = round2(it.cantidad * it.precioNeto);
-    doc.text(it.sku, 40, y, { width: 70 });
-    doc.text(it.producto, 110, y, { width: 220 });
-    doc.text(String(it.cantidad), 335, y, { width: 40, align: "right" });
-    doc.text(fmtMoney(it.precioNeto), 380, y, { width: 70, align: "right" });
-    doc.text(fmtMoney(subtotal), 460, y, { width: 80, align: "right" });
-    y += 16;
   }
 
-  y += 10;
-  doc.moveTo(320, y).lineTo(40 + W, y).stroke();
-  y += 10;
+  // ── Tabla de renglones ──
+  const tY = rY + rH + 4;
+  const cols = [
+    { t: "Código", x: X, w: 70, a: "left" as const },
+    { t: "Producto / Servicio", x: X + 70, w: 165, a: "left" as const },
+    { t: "Cantidad", x: X + 235, w: 50, a: "right" as const },
+    { t: "U. Medida", x: X + 285, w: 50, a: "left" as const },
+    { t: "Precio Unit.", x: X + 335, w: 62, a: "right" as const },
+    { t: "% Bonif", x: X + 397, w: 34, a: "right" as const },
+    { t: "Imp. Bonif.", x: X + 431, w: 50, a: "right" as const },
+    { t: "Subtotal", x: X + 481, w: W - 481, a: "right" as const },
+  ];
+  doc.rect(X, tY, W, 16).fillAndStroke("#d9d9d9", "#000000");
+  doc.fillColor("#000000").font("Helvetica-Bold").fontSize(7.5);
+  for (const c of cols) doc.text(c.t, c.x + 3, tY + 5, { width: c.w - 6, align: c.a });
 
-  // ── Totales ──
-  doc.font("Helvetica").fontSize(9);
-  if (letra === "A") {
-    doc.text("Importe Neto Gravado:", 320, y, { width: 140, align: "left" });
-    doc.text(`$ ${fmtMoney(f.importeNeto)}`, 460, y, { width: 80, align: "right" });
-    y += 14;
-    doc.text("IVA 21%:", 320, y, { width: 140 });
-    doc.text(`$ ${fmtMoney(f.importeIva)}`, 460, y, { width: 80, align: "right" });
-    y += 14;
+  let y = tY + 22;
+  doc.font("Helvetica").fontSize(7.5);
+  for (const r of renglones(f, conIvaDiscriminado)) {
+    const vals = [r.codigo, r.producto, num(r.cantidad), "unidades", num(r.unit), "0,00", "0,00", num(r.subtotal)];
+    const alto = Math.max(doc.heightOfString(r.producto, { width: cols[1].w - 6 }), 10);
+    cols.forEach((c, i) => doc.text(vals[i], c.x + 3, y, { width: c.w - 6, align: c.a }));
+    y += alto + 6;
+  }
+
+  // ── Totales (abajo a la derecha) ──
+  const totY = Math.max(560, y + 10);
+  const totH = 130;
+  doc.rect(X, totY, W, totH).stroke();
+  const filaTotal = (t: string, v: number, yy: number, bold = false) => {
+    doc.font("Helvetica-Bold").fontSize(bold ? 10 : 8.5).text(`${t} $`, X + 250, yy, { width: 200, align: "right" });
+    doc.text(num(v), X + 455, yy, { width: W - 465, align: "right" });
+  };
+  let ty = totY + 12;
+  if (conIvaDiscriminado) {
+    filaTotal("Importe Neto Gravado:", f.importeNeto, ty);
+    ty += 14;
+    filaTotal("IVA 21%:", f.importeIva, ty);
+    ty += 14;
+    filaTotal("Importe Otros Tributos:", 0, ty);
+    ty += 16;
+    filaTotal("Importe Total:", f.importeTotal, ty, true);
   } else {
-    doc.text("Subtotal:", 320, y, { width: 140 });
-    doc.text(`$ ${fmtMoney(f.importeNeto + f.importeIva)}`, 460, y, { width: 80, align: "right" });
-    y += 14;
-  }
-  doc.font("Helvetica-Bold").fontSize(10);
-  doc.text("Importe Total:", 320, y, { width: 140 });
-  doc.text(`$ ${fmtMoney(f.importeTotal)}`, 460, y, { width: 80, align: "right" });
-  y += 22;
-
-  if (letra === "B") {
-    doc.font("Helvetica").fontSize(7);
-    doc.text("Régimen de Transparencia Fiscal al Consumidor (Ley 27.743)", 40, y);
-    y += 10;
-    doc.text(`IVA Contenido: $ ${fmtMoney(f.importeIva)}`, 40, y);
-    y += 18;
+    filaTotal("Subtotal:", f.importeTotal, ty);
+    ty += 16;
+    filaTotal("Importe Otros Tributos:", 0, ty);
+    ty += 18;
+    filaTotal("Importe Total:", f.importeTotal, ty, true);
+    // Ley 27.743: IVA contenido, en B y C.
+    const lY = totY + 82;
+    doc.moveTo(X, lY).lineTo(X + W, lY).stroke();
+    doc.font("Helvetica-BoldOblique").fontSize(8).text("Régimen de Transparencia Fiscal al Consumidor (Ley 27.743)", X + 4, lY + 4, {
+      underline: true,
+    });
+    doc.font("Helvetica-Bold").fontSize(8.5).text("IVA Contenido: $", X + 100, lY + 22, { width: 110, align: "right" });
+    doc.text(num(f.importeIva), X + 215, lY + 22, { width: 80, align: "left" });
   }
 
-  // ── CAE + QR ──
-  y = Math.max(y, doc.page.height - 140);
-  doc.moveTo(40, y).lineTo(40 + W, y).stroke();
-  y += 10;
-
+  // ── Pie: QR, CAE, paginación ──
+  const pY = totY + totH + 14;
   if (f.cae && f.caeVencimiento) {
     const qr = await qrDataUrl(f);
-    doc.image(qr, 40, y, { width: 80 });
-    doc.font("Helvetica-Bold").fontSize(9).text("Comprobante Autorizado", 140, y + 6);
-    doc.font("Helvetica").fontSize(9);
-    doc.text(`CAE N.º: ${f.cae}`, 140, y + 22);
-    doc.text(`Fecha de Vto. de CAE: ${fmtFechaCorta(f.caeVencimiento)}`, 140, y + 36);
-  } else {
-    doc.font("Helvetica").fontSize(9).text(
-      "Comprobante externo — emitido fuera del sistema, sin CAE propio.",
-      40,
-      y,
+    doc.image(qr, X + 4, pY, { width: 80 });
+    doc.font("Helvetica-BoldOblique").fontSize(9).text("Comprobante Autorizado", X + 100, pY + 40);
+    doc.font("Helvetica-BoldOblique").fontSize(6).text(
+      "Esta Agencia no se responsabiliza por los datos ingresados en el detalle de la operación",
+      X + 100,
+      pY + 56,
     );
+    doc.font("Helvetica-Bold").fontSize(9).text("CAE N°:", X + 360, pY + 4, { width: 70, align: "right" });
+    doc.font("Helvetica").text(f.cae, X + 434, pY + 4);
+    doc.font("Helvetica-Bold").text("Fecha de Vto. de CAE:", X + 300, pY + 18, { width: 130, align: "right" });
+    doc.font("Helvetica").text(fmtFechaCorta(f.caeVencimiento), X + 434, pY + 18);
+  } else {
+    doc.font("Helvetica").fontSize(9).text("Comprobante externo: emitido fuera del sistema, sin CAE propio.", X, pY);
   }
+  doc.font("Helvetica-Bold").fontSize(8).text("Pág. 1/1", X + 230, pY + 4);
 
   doc.end();
   return done;
-}
-
-function round2(n: number): number {
-  return Math.round(n * 100) / 100;
 }

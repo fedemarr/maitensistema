@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { PRECIO_ANCLA } from "@/features/afip/importes";
 import { COMPROBANTE_ALTA, facturaExternaInput } from "@/features/afip/schema";
 
 export const MEDIOS_PAGO = [
@@ -119,6 +120,10 @@ export const itemMovimientoInput = z.object({
   cantidad: z.coerce.number().int("Entero."),
   /** Precio de venta por unidad, SIN IVA. */
   precioNeto: z.coerce.number().min(0).optional(),
+  /** Precio por unidad CON IVA (adenda v1.7). */
+  precioBruto: z.coerce.number().min(0).optional(),
+  /** Cuál de los dos tipeó la persona: ese manda y el otro se calcula (D-45). Default: neto. */
+  precioAncla: z.enum(PRECIO_ANCLA).optional(),
 });
 
 /** IVA general (responsable inscripto). El sistema muestra el bruto como referencia. */

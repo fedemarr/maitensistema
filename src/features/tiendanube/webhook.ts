@@ -102,7 +102,7 @@ export async function procesarPedido(orderId: number): Promise<Resultado> {
 
   // Aplanar cada línea del pedido en subrenglones a nivel producto del
   // sistema, resolviendo combos. Tiendanube guarda el precio con IVA.
-  type Sub = { pid: string; cantidad: number; netoUnit: number };
+  type Sub = { pid: string; cantidad: number; netoUnit: number; brutoUnit?: number };
   const subs: Sub[] = [];
   const sinMapear: string[] = [];
 
@@ -134,23 +134,28 @@ export async function procesarPedido(orderId: number): Promise<Resultado> {
       pid,
       cantidad: l.quantity,
       netoUnit: round2(Number(l.price) / IVA),
+      // Adenda v1.7: el precio de Tienda Nube ya es con IVA → es el ancla.
+      brutoUnit: round2(Number(l.price)),
     });
   }
 
   // Fusionar subrenglones por producto (precio neto por unidad = promedio
   // ponderado por cantidad).
-  const porProducto = new Map<string, { cantidad: number; netoTotal: number }>();
+  const porProducto = new Map<string, { cantidad: number; netoTotal: number; brutos: Set<number> }>();
   for (const s of subs) {
-    const e = porProducto.get(s.pid) ?? { cantidad: 0, netoTotal: 0 };
+    const e = porProducto.get(s.pid) ?? { cantidad: 0, netoTotal: 0, brutos: new Set<number>() };
     e.cantidad += s.cantidad;
     e.netoTotal += s.cantidad * s.netoUnit;
+    e.brutos.add(s.brutoUnit ?? NaN);
     porProducto.set(s.pid, e);
   }
-  const items = [...porProducto.entries()].map(([productoId, e]) => ({
-    productoId,
-    cantidad: e.cantidad,
-    precioNeto: round2(e.netoTotal / e.cantidad),
-  }));
+  const items = [...porProducto.entries()].map(([productoId, e]) => {
+    // Un único precio con IVA (sin combos mezclados) → se guarda ese bruto como ancla.
+    const [bruto] = [...e.brutos];
+    return e.brutos.size === 1 && Number.isFinite(bruto)
+      ? { productoId, cantidad: e.cantidad, precioBruto: bruto, precioAncla: "bruto" as const }
+      : { productoId, cantidad: e.cantidad, precioNeto: round2(e.netoTotal / e.cantidad) };
+  });
 
   if (sinMapear.length) {
     await anotarSinMapear(order.number, sinMapear);

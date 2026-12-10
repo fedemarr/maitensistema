@@ -558,6 +558,10 @@ export const movimientoItems = pgTable("movimiento_items", {
   cantidad: integer("cantidad").notNull(),
   /** Precio de venta por unidad, SIN IVA (spec v1.2 §1.5). */
   precioNeto: numeric("precio_neto", { precision: 14, scale: 2 }),
+  /** Precio por unidad CON IVA (adenda v1.7). Se guardan los dos; `precioAncla`
+   * dice cuál tipeó la persona (el otro es un cálculo). Ver features/afip/importes.ts. */
+  precioBruto: numeric("precio_bruto", { precision: 14, scale: 2 }),
+  precioAncla: text("precio_ancla").notNull().default("neto"),
   ingresoNeto: money("ingreso_neto"),
   costo: money("costo"),
   consignacionId: uuid("consignacion_id").references(() => consignaciones.id, {
@@ -762,6 +766,8 @@ export const facturas = pgTable(
    * (bucket privado "facturas-externas"). */
   fechaEmision: date("fecha_emision"),
   pdfPath: text("pdf_path"),
+  /** Condición de venta informada (RG 1415), del medio de pago al emitir (adenda v1.7 §4). */
+  condicionVenta: text("condicion_venta"),
   ...timestamps,
   },
   (t) => [

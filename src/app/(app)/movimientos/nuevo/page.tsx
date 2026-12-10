@@ -85,6 +85,8 @@ export default async function NuevoMovimientoPage({
                   productoId: i.productoId,
                   cantidad: String(i.cantidad),
                   precio: i.precioNeto ?? "",
+                  bruto: i.precioBruto ?? undefined,
+                  ancla: i.precioAncla === "bruto" ? ("bruto" as const) : ("neto" as const),
                 })),
               }
             : undefined

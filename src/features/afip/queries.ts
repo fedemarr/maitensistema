@@ -12,9 +12,9 @@ import {
 } from "@/db/schema";
 import { domicilioFiscal, type CondicionIva } from "@/features/clientes/schema";
 import { round2 } from "@/lib/stock";
-import { TIPOS_ORIGINALES } from "./schema";
+import { condicionVenta, importesComprobante, type ItemPrecio, type PrecioAncla } from "./importes";
+import { TIPOS_ORIGINALES, tipoFacturaEsperado } from "./schema";
 
-const IVA = 1.21;
 
 /** Mail al que va la factura: el de facturación o, si no hay, el de contacto (§2.3). */
 function mailFactura(c: { mailFacturacion: string | null; mailContacto: string | null }) {
@@ -31,11 +31,19 @@ export type MovimientoParaFacturar = {
   clienteEmail: string | null;
   clienteDomicilio: string | null;
   clienteCondicionIva: CondicionIva | null;
+  medioPago: string | null;
   importeNeto: number;
   importeIva: number;
   importeTotal: number;
-  items: { productoId: string; producto: string; cantidad: number; precioNeto: number }[];
+  items: ({ productoId: string; producto: string } & ItemPrecio)[];
 };
+
+const itemPrecio = (it: { cantidad: number; precioNeto: string | null; precioBruto: string | null; precioAncla: string }): ItemPrecio => ({
+  cantidad: it.cantidad,
+  precioNeto: Number(it.precioNeto ?? 0),
+  precioBruto: Number(it.precioBruto ?? 0) || Math.round(Number(it.precioNeto ?? 0) * 121) / 100,
+  ancla: (it.precioAncla as PrecioAncla) ?? "neto",
+});
 
 /** Datos de un movimiento de venta para facturar (o null si no es venta). */
 export async function movimientoParaFacturar(
@@ -56,16 +64,19 @@ export async function movimientoParaFacturar(
       producto: productos.nombre,
       cantidad: movimientoItems.cantidad,
       precioNeto: movimientoItems.precioNeto,
+      precioBruto: movimientoItems.precioBruto,
+      precioAncla: movimientoItems.precioAncla,
     })
     .from(movimientoItems)
     .innerJoin(productos, eq(movimientoItems.productoId, productos.id))
     .where(eq(movimientoItems.movimientoId, movimientoId));
 
-  const importeNeto = round2(
-    items.reduce((a, it) => a + it.cantidad * Number(it.precioNeto), 0),
-  );
-  const importeIva = round2(importeNeto * (IVA - 1));
-  const importeTotal = round2(importeNeto + importeIva);
+  // Adenda v1.7 §3: B/C → total = Σ renglones con IVA y neto/IVA derivados; A → neto + 21 %.
+  const tipo = tipoFacturaEsperado(cliente?.condicionIva);
+  const imp = importesComprobante(tipo, items.map(itemPrecio));
+  const importeNeto = imp.neto;
+  const importeIva = imp.iva;
+  const importeTotal = imp.total;
 
   return {
     movimientoId,
@@ -78,15 +89,11 @@ export async function movimientoParaFacturar(
     clienteEmail: cliente ? mailFactura(cliente) : null,
     clienteDomicilio: cliente ? domicilioFiscal(cliente) || null : null,
     clienteCondicionIva: (cliente?.condicionIva as CondicionIva) ?? null,
+    medioPago: mov.medioPago,
     importeNeto,
     importeIva,
     importeTotal,
-    items: items.map((it) => ({
-      productoId: it.productoId,
-      producto: it.producto,
-      cantidad: it.cantidad,
-      precioNeto: Number(it.precioNeto),
-    })),
+    items: items.map((it) => ({ productoId: it.productoId, producto: it.producto, ...itemPrecio(it) })),
   };
 }
 
@@ -155,7 +162,9 @@ export type FacturaCompleta = {
   motivo: string | null;
   /** Si es una NC, el comprobante que corrige. */
   asociado: { tipoComprobante: string; puntoVenta: number; numero: number } | null;
-  items: { producto: string; sku: string; cantidad: number; precioNeto: number }[];
+  items: ({ producto: string; sku: string } & ItemPrecio)[];
+  /** Condición de venta (RG 1415). */
+  condicionVenta: string | null;
 };
 
 /** Todo lo necesario para armar el PDF de un comprobante (factura o NC) ya emitido. */
@@ -187,6 +196,8 @@ export async function facturaCompleta(
       sku: productos.sku,
       cantidad: movimientoItems.cantidad,
       precioNeto: movimientoItems.precioNeto,
+      precioBruto: movimientoItems.precioBruto,
+      precioAncla: movimientoItems.precioAncla,
     })
     .from(movimientoItems)
     .innerJoin(productos, eq(movimientoItems.productoId, productos.id))
@@ -224,12 +235,8 @@ export async function facturaCompleta(
     asociado: asociado
       ? { tipoComprobante: asociado.tipoComprobante, puntoVenta: asociado.puntoVenta, numero: asociado.numero }
       : null,
-    items: items.map((it) => ({
-      producto: it.producto,
-      sku: it.sku,
-      cantidad: it.cantidad,
-      precioNeto: Number(it.precioNeto),
-    })),
+    items: items.map((it) => ({ producto: it.producto, sku: it.sku, ...itemPrecio(it) })),
+    condicionVenta: f.condicionVenta ?? (mov ? condicionVenta(mov.medioPago) : null),
   };
 }
 

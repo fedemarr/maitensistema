@@ -5,7 +5,7 @@ import { and, eq, inArray, ne } from "drizzle-orm";
 import { asientoLineas, asientos, clientes, facturas, movimientoItems, movimientos } from "@/db/schema";
 import { generarAsientoMovimiento, type Tx } from "@/features/finanzas/lib/posting";
 import { nombreCliente } from "@/features/clientes/schema";
-import { round2 } from "@/lib/stock";
+import { importesComprobante, type PrecioAncla } from "../importes";
 import {
   ERROR_PV_SISTEMA,
   avisoTipoExterna,
@@ -106,11 +106,24 @@ export async function guardarExterna(
   pdfPath?: string | null,
 ): Promise<string> {
   const items = await tx
-    .select({ cantidad: movimientoItems.cantidad, precioNeto: movimientoItems.precioNeto })
+    .select({
+      cantidad: movimientoItems.cantidad,
+      precioNeto: movimientoItems.precioNeto,
+      precioBruto: movimientoItems.precioBruto,
+      precioAncla: movimientoItems.precioAncla,
+    })
     .from(movimientoItems)
     .where(eq(movimientoItems.movimientoId, movimientoId));
-  const neto = round2(items.reduce((a, it) => a + Math.abs(it.cantidad) * Number(it.precioNeto ?? 0), 0));
-  const iva = round2(neto * 0.21);
+  // Mismo cálculo que una del sistema, según el tipo cargado (adenda v1.7 §3).
+  const imp = importesComprobante(
+    d.tipoComprobante,
+    items.map((it) => ({
+      cantidad: it.cantidad,
+      precioNeto: Number(it.precioNeto ?? 0),
+      precioBruto: Number(it.precioBruto ?? 0),
+      ancla: it.precioAncla as PrecioAncla,
+    })),
+  );
   const cli = await clienteDeMovimiento(tx, movimientoId);
   const digitos = (cli.docNumero ?? "").replace(/\D/g, "");
   const docTipo = cli.docTipo === "cuit" && digitos.length === 11 ? 80 : cli.docTipo === "dni" && digitos ? 96 : 99;
@@ -123,9 +136,9 @@ export async function guardarExterna(
     fechaEmision: d.fechaEmision,
     docTipo,
     docNro: docTipo === 99 ? "0" : digitos,
-    importeNeto: String(neto),
-    importeIva: String(iva),
-    importeTotal: String(round2(neto + iva)),
+    importeNeto: String(imp.neto),
+    importeIva: String(imp.iva),
+    importeTotal: String(imp.total),
     ...(pdfPath !== undefined ? { pdfPath } : {}),
   };
 

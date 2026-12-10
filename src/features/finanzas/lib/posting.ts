@@ -1,6 +1,6 @@
 import "server-only";
 
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 
 import { db } from "@/db";
 import {
@@ -8,6 +8,7 @@ import {
   asientos,
   bajasInsumo,
   ccMovimientos,
+  clientes,
   comprasInsumo,
   facturas,
   movimientoItems,
@@ -16,6 +17,8 @@ import {
   planCuentas,
   productos,
 } from "@/db/schema";
+import { importesComprobante, renglonNeto, type PrecioAncla } from "@/features/afip/importes";
+import { tipoFacturaEsperado } from "@/features/afip/schema";
 import { reglaDe, TIPO_LABEL, type TipoManual } from "@/features/movimientos/schema";
 import { CUENTAS, redondear } from "../schema";
 
@@ -126,7 +129,7 @@ export async function generarAsientoMovimiento(
 ): Promise<string | null> {
   const mov = await tx.query.movimientos.findFirst({
     where: eq(movimientos.id, movimientoId),
-    columns: { tipo: true, fecha: true, medioPago: true, estadoFacturacion: true },
+    columns: { tipo: true, fecha: true, medioPago: true, estadoFacturacion: true, clienteId: true },
   });
   if (!mov) throw new Error("No encontré el movimiento.");
   if (mov.tipo === "produccion") return null;
@@ -138,6 +141,8 @@ export async function generarAsientoMovimiento(
     .select({
       cantidad: movimientoItems.cantidad,
       precioNeto: movimientoItems.precioNeto,
+      precioBruto: movimientoItems.precioBruto,
+      precioAncla: movimientoItems.precioAncla,
       costo: movimientoItems.costo,
       ppp: productos.ppp,
     })
@@ -146,15 +151,18 @@ export async function generarAsientoMovimiento(
     .where(eq(movimientoItems.movimientoId, movimientoId));
 
   let costoTotal = 0;
-  let totalNeto = 0;
   for (const it of items) {
     const abs = Math.abs(it.cantidad);
-    const c = Number(it.costo) || abs * Number(it.ppp);
-    costoTotal += c;
-    totalNeto += abs * (Number(it.precioNeto) || 0);
+    costoTotal += Number(it.costo) || abs * Number(it.ppp);
   }
   costoTotal = redondear(costoTotal);
-  totalNeto = redondear(totalNeto);
+  const precios = items.map((it) => ({
+    cantidad: it.cantidad,
+    precioNeto: Number(it.precioNeto) || 0,
+    precioBruto: Number(it.precioBruto) || 0,
+    ancla: (it.precioAncla as PrecioAncla) ?? "neto",
+  }));
+  let totalNeto = redondear(precios.reduce((a, it) => a + renglonNeto(it), 0));
 
   // Adenda v1.5 §5: la externa lleva su número como referencia.
   let refComprobante = "";
@@ -179,7 +187,27 @@ export async function generarAsientoMovimiento(
     // contra Ventas por el neto. Pendiente, sistema y externa: con IVA (la pendiente
     // se trata como la que se va a facturar; si después se marca sin comprobante, se
     // regenera el asiento — reasentarVenta).
-    const iva = mov.estadoFacturacion === "sin_comprobante" ? 0 : redondear(totalNeto * 0.21);
+    // Adenda v1.7: neto e IVA como en el comprobante — si ya tiene factura, sus importes
+    // exactos (lo informado a ARCA); si no, el cálculo del tipo que le corresponde al
+    // cliente (B: derivados del total con IVA; A: neto + 21 %).
+    let iva = 0;
+    if (mov.estadoFacturacion !== "sin_comprobante") {
+      const f = await tx.query.facturas.findFirst({
+        where: and(eq(facturas.movimientoId, movimientoId), inArray(facturas.tipoComprobante, ["A", "B", "C"])),
+        columns: { importeNeto: true, importeIva: true },
+      });
+      if (f) {
+        totalNeto = redondear(Number(f.importeNeto));
+        iva = redondear(Number(f.importeIva));
+      } else {
+        const cli = mov.clienteId
+          ? await tx.query.clientes.findFirst({ where: eq(clientes.id, mov.clienteId), columns: { condicionIva: true } })
+          : null;
+        const imp = importesComprobante(tipoFacturaEsperado(cli?.condicionIva), precios);
+        totalNeto = imp.neto;
+        iva = imp.iva;
+      }
+    }
     const totalConIva = redondear(totalNeto + iva);
     const cuentaCobro =
       mov.medioPago === "credito"

@@ -13,6 +13,7 @@ import { registrarAuditoria } from "@/lib/audit";
 import { requireRole } from "@/lib/auth";
 import { round2 } from "@/lib/stock";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { condicionVenta, discriminaIva, precioUnitario, renglonBruto, renglonNeto } from "./importes";
 import { clienteDeMovimiento, fijarEstado, guardarExterna, puntoVentaSistema, reasentarVenta, validarExterna } from "./lib/estado";
 import { enviarFacturaPorMail } from "./lib/mailer";
 import {
@@ -108,7 +109,9 @@ export type PrevisualizacionFactura = {
   clienteDoc: string;
   clienteCondicionIva: string | null;
   clienteEmail: string | null;
-  items: { producto: string; cantidad: number; precioNeto: number }[];
+  /** Renglones como van a salir: B/C con IVA incluido, A en neto (adenda v1.7 §3). */
+  items: { producto: string; cantidad: number; precioUnit: number; subtotal: number }[];
+  condicionVenta: string;
   importeNeto: number;
   importeIva: number;
   importeTotal: number;
@@ -184,7 +187,13 @@ export async function previsualizarFactura(
     clienteDoc: c.docTipo === 99 ? "Consumidor final sin identificar" : `${docLabel} ${c.docNro}`,
     clienteCondicionIva: mov.clienteCondicionIva,
     clienteEmail: mov.clienteEmail,
-    items: mov.items.map((i) => ({ producto: i.producto, cantidad: i.cantidad, precioNeto: i.precioNeto })),
+    items: mov.items.map((i) => ({
+      producto: i.producto,
+      cantidad: i.cantidad,
+      precioUnit: precioUnitario(i, discriminaIva(c.tipoComprobante)),
+      subtotal: discriminaIva(c.tipoComprobante) ? renglonNeto(i) : renglonBruto(i),
+    })),
+    condicionVenta: condicionVenta(mov.medioPago),
     importeNeto: mov.importeNeto,
     importeIva: mov.importeIva,
     importeTotal: mov.importeTotal,
@@ -263,7 +272,7 @@ async function facturarMovimientoComo(
   const [row] = await db.transaction(async (tx) => {
     await tx.update(movimientos).set({ clienteSnapshot: snapshot }).where(eq(movimientos.id, movimientoId));
     await fijarEstado(tx, movimientoId, "sistema", actorId);
-    return tx
+    const [fact] = await tx
       .insert(facturas)
       .values({
         movimientoId,
@@ -279,8 +288,12 @@ async function facturarMovimientoComo(
         importeIva: String(mov.importeIva),
         importeTotal: String(mov.importeTotal),
         emitidoPor: actorId,
+        condicionVenta: condicionVenta(mov.medioPago),
       })
       .returning({ id: facturas.id });
+    // El asiento toma los importes exactos informados a ARCA (adenda v1.7).
+    await reasentarVenta(tx, movimientoId, actorId);
+    return [fact];
   });
 
   await registrarAuditoria({

@@ -18,6 +18,7 @@ import {
 import { pdfSubido } from "@/features/afip/actions";
 import { clienteDeMovimiento, guardarExterna, validarExterna } from "@/features/afip/lib/estado";
 import { facturaDeMovimiento } from "@/features/afip/queries";
+import { completarPrecio, renglonNeto } from "@/features/afip/importes";
 import { estadoInicial, llevaFacturacion, numeroComprobante } from "@/features/afip/schema";
 import { generarAsientoMovimiento } from "@/features/finanzas/lib/posting";
 import { asientoLineas, asientos } from "@/db/schema";
@@ -382,10 +383,11 @@ export async function crearMovimientoComo(
       }
 
       // ── Ingreso y costo del ítem (todo sin IVA, spec v1.2 §1.5) ──
-      const precio = it.precioNeto ?? 0;
-      const ing = regla.impacto === "ingreso" ? round2(abs * precio) : 0;
+      // Adenda v1.7: el precio tipeado (bruto o neto) manda; se guardan los dos.
+      const p = completarPrecio({ precioNeto: it.precioNeto, precioBruto: it.precioBruto, ancla: it.precioAncla });
+      const ing = regla.impacto === "ingreso" ? renglonNeto({ cantidad: abs, ...p }) : 0;
       if (regla.pidePrecio && data.medioPago === "credito") {
-        totalCredito += abs * precio;
+        totalCredito += ing;
       }
       let costo = 0;
       if (regla.generaCosto) {
@@ -405,7 +407,9 @@ export async function crearMovimientoComo(
           movimientoId: mov.id,
           productoId: it.productoId,
           cantidad: it.cantidad,
-          precioNeto: regla.pidePrecio ? String(round2(precio)) : null,
+          precioNeto: regla.pidePrecio ? String(p.precioNeto) : null,
+          precioBruto: regla.pidePrecio ? String(p.precioBruto) : null,
+          precioAncla: p.ancla,
           ingresoNeto: String(ing),
           costo: String(costo),
           consignacionId: consignacionRef,
@@ -621,7 +625,7 @@ export type EditarMovimientoInput = {
   medioPago?: string | null;
   loteId?: string | null;
   observaciones?: string | null;
-  items: { productoId: string; cantidad: number; precioNeto?: number }[];
+  items: { productoId: string; cantidad: number; precioNeto?: number; precioBruto?: number; precioAncla?: "bruto" | "neto" }[];
 };
 
 /**
@@ -762,9 +766,9 @@ export async function editarMovimiento(
         tomasLote.push({ loteId: input.loteId!, cantidad: abs });
       }
 
-      const precio = it.precioNeto ?? 0;
-      const ing = regla.impacto === "ingreso" ? round2(abs * precio) : 0;
-      if (regla.pidePrecio && input.medioPago === "credito") totalCredito += abs * precio;
+      const p = completarPrecio({ precioNeto: it.precioNeto, precioBruto: it.precioBruto, ancla: it.precioAncla });
+      const ing = regla.impacto === "ingreso" ? renglonNeto({ cantidad: abs, ...p }) : 0;
+      if (regla.pidePrecio && input.medioPago === "credito") totalCredito += ing;
       let costo = 0;
       if (regla.generaCosto) {
         if (
@@ -782,7 +786,9 @@ export async function editarMovimiento(
           movimientoId: id,
           productoId: it.productoId,
           cantidad: it.cantidad,
-          precioNeto: regla.pidePrecio ? String(round2(precio)) : null,
+          precioNeto: regla.pidePrecio ? String(p.precioNeto) : null,
+          precioBruto: regla.pidePrecio ? String(p.precioBruto) : null,
+          precioAncla: p.ancla,
           ingresoNeto: String(ing),
           costo: String(costo),
           consignacionId: null,

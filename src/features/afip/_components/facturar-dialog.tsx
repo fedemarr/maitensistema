@@ -111,6 +111,8 @@ export function FacturarDialog({
                 <b>Factura {pre.tipoComprobante}</b> · PV {pad(pre.puntoVenta, 5)} · nro{" "}
                 {pre.proximoNumero ? pad(pre.proximoNumero, 8) : "— (lo asigna ARCA)"}
               </dd>
+              <dt className="text-muted-foreground">Condición de venta</dt>
+              <dd>{pre.condicionVenta}</dd>
               <dt className="text-muted-foreground">Cliente</dt>
               <dd>
                 {pre.clienteNombre ?? "Consumidor final"}
@@ -124,21 +126,30 @@ export function FacturarDialog({
               {pre.items.map((it, i) => (
                 <li key={i} className="flex justify-between text-xs">
                   <span>
-                    {it.cantidad} × {it.producto}
+                    {it.cantidad} × {it.producto} · {fmtMoney(it.precioUnit)}/u
                   </span>
-                  <span className="tabular-nums">{fmtMoney(it.cantidad * it.precioNeto)}</span>
+                  <span className="tabular-nums">{fmtMoney(it.subtotal)}</span>
                 </li>
               ))}
             </ul>
             <div className="space-y-0.5 text-xs text-muted-foreground">
-              <div className="flex justify-between">
-                <span>Neto</span>
-                <span className="tabular-nums">{fmtMoney(pre.importeNeto)}</span>
-              </div>
-              <div className="flex justify-between">
-                <span>IVA 21%</span>
-                <span className="tabular-nums">{fmtMoney(pre.importeIva)}</span>
-              </div>
+              {pre.tipoComprobante === "A" ? (
+                <>
+                  <div className="flex justify-between">
+                    <span>Subtotal neto</span>
+                    <span className="tabular-nums">{fmtMoney(pre.importeNeto)}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>IVA 21%</span>
+                    <span className="tabular-nums">{fmtMoney(pre.importeIva)}</span>
+                  </div>
+                </>
+              ) : (
+                <div className="flex justify-between">
+                  <span>IVA contenido (Ley 27.743) · neto informado {fmtMoney(pre.importeNeto)}</span>
+                  <span className="tabular-nums">{fmtMoney(pre.importeIva)}</span>
+                </div>
+              )}
               <div className="flex justify-between text-sm font-medium text-foreground">
                 <span>Total</span>
                 <span className="tabular-nums">{fmtMoney(pre.importeTotal)}</span>

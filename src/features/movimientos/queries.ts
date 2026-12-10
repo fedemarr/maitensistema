@@ -196,6 +196,8 @@ export type MovimientoDetalleItem = {
   producto: string;
   cantidad: number;
   precioNeto: string | null;
+  precioBruto: string | null;
+  precioAncla: string;
   costo: string;
   ingresoNeto: string;
   lotes: { loteId: string; loteNombre: string; cantidad: number }[];
@@ -261,6 +263,8 @@ export async function movimientoDetalle(id: string): Promise<MovimientoDetalle |
       producto: productos.nombre,
       cantidad: movimientoItems.cantidad,
       precioNeto: movimientoItems.precioNeto,
+      precioBruto: movimientoItems.precioBruto,
+      precioAncla: movimientoItems.precioAncla,
       costo: movimientoItems.costo,
       ingresoNeto: movimientoItems.ingresoNeto,
     })
@@ -311,6 +315,8 @@ export async function movimientoDetalle(id: string): Promise<MovimientoDetalle |
       producto: i.producto,
       cantidad: i.cantidad,
       precioNeto: i.precioNeto,
+      precioBruto: i.precioBruto,
+      precioAncla: i.precioAncla,
       costo: i.costo,
       ingresoNeto: i.ingresoNeto,
       lotes: lotesPorItem.get(i.id) ?? [],

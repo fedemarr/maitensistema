@@ -33,6 +33,15 @@ import {
 import { subirPdfExterna } from "@/features/afip/_components/subir-pdf";
 import { avisoTipoExterna, llevaFacturacion, tipoFacturaEsperado, type ComprobanteAlta } from "@/features/afip/schema";
 import {
+  importesComprobante,
+  parPrecio,
+  renglonBruto,
+  renglonNeto,
+  round2,
+  type ItemPrecio,
+  type PrecioAncla,
+} from "@/features/afip/importes";
+import {
   CONDICION_IVA_LABEL,
   fmtDoc,
   TIPO_LABEL as CLIENTE_TIPO_LABEL,
@@ -69,7 +78,7 @@ type CopiarDe = {
   clienteId: string;
   medioPago: string;
   observaciones: string;
-  items: { productoId: string; cantidad: string; precio: string }[];
+  items: { productoId: string; cantidad: string; precio: string; bruto?: string; ancla?: PrecioAncla }[];
 };
 
 const COMPROBANTE_OPCIONES: { k: ComprobanteAlta; titulo: string; sub: string }[] = [
@@ -143,6 +152,9 @@ export function MovimientoForm({
       productoId: string;
       cantidad: string;
       precio: string;
+      /** Precio con IVA / u y cuál de los dos tipeó la persona (adenda v1.7 §2). */
+      bruto: string;
+      ancla: PrecioAncla;
       /** El precio vino de la sugerencia (no lo tocó la mano): se puede
        * recalcular si cambia el producto o el cliente. Se apaga apenas la
        * persona edita el campo a mano. */
@@ -150,13 +162,21 @@ export function MovimientoForm({
     }[]
   >(
     copiarDe
-      ? copiarDe.items.map((i) => ({ key: crypto.randomUUID(), ...i, precioAuto: false }))
+      ? copiarDe.items.map((i) => ({
+          key: crypto.randomUUID(),
+          productoId: i.productoId,
+          cantidad: i.cantidad,
+          ...(i.ancla === "bruto" && i.bruto ? parPrecio("bruto", i.bruto) : parPrecio("neto", i.precio)),
+          precioAuto: false,
+        }))
       : [
           {
             key: crypto.randomUUID(),
             productoId: pre?.productoId ?? productos[0]?.id ?? "",
             cantidad: pre?.cantidad ?? "1",
             precio: "",
+            bruto: "",
+            ancla: "neto",
             precioAuto: true,
           },
         ],
@@ -201,7 +221,7 @@ export function MovimientoForm({
       is.map((i) => {
         if (!i.precioAuto || !i.productoId) return i;
         const sugerido = precioSugerido(i.productoId, esMayorista);
-        return sugerido != null ? { ...i, precio: String(sugerido) } : i;
+        return sugerido != null ? { ...i, ...parPrecio("neto", String(sugerido)) } : i;
       }),
     );
   }
@@ -240,29 +260,40 @@ export function MovimientoForm({
         .filter((x, i, arr) => x && arr.findIndex((y) => y?.p.id === x.p.id) === i)
     : [];
 
-  const resumen = useMemo(() => {
-    let ing = 0;
-    let costo = 0;
-    for (const it of items) {
-      const q = Math.abs(Number(it.cantidad) || 0);
-      const ppp = Number(prodById.get(it.productoId)?.ppp ?? 0);
-      // El precio ya se carga neto (spec v1.2 §1.5); sin ÷ 1,21.
-      if (regla.impacto === "ingreso") ing += q * (Number(it.precio) || 0);
-      if (regla.generaCosto && regla.deposito !== "no") costo += q * ppp;
-      if (regla.consig === "vender") costo += q * ppp;
-    }
-    const ivaDebito = esVenta && comprobante !== "sin_comprobante" ? ing * (IVA - 1) : 0;
-    return { ing, costo, conIva: ing * IVA, ivaDebito, contribucion: ing - costo };
-  }, [items, prodById, regla, esVenta, comprobante]);
-
-  function setItem(key: string, patch: Partial<(typeof items)[number]>) {
-    setItems((is) => is.map((i) => (i.key === key ? { ...i, ...patch } : i)));
-  }
-
   const condIva = (cli?.condicionIva ?? "consumidor_final") as CondicionIva;
   const tipoFact = tipoFacturaEsperado(cli?.condicionIva);
   const riSinDomicilio = cli?.condicionIva === "responsable_inscripto" && !cli.tieneDomicilio;
   const avisoExterna = cli ? avisoTipoExterna(externa.tipoComprobante, cli.condicionIva, cli.nombre) : null;
+  /** Campo de precio "principal" (foco por defecto, adenda v1.7 §2): con IVA salvo RI. */
+  const campoPrincipal: PrecioAncla = cli?.condicionIva === "responsable_inscripto" ? "neto" : "bruto";
+
+  const resumen = useMemo(() => {
+    let costo = 0;
+    const precios: ItemPrecio[] = [];
+    for (const it of items) {
+      const q = Math.abs(Number(it.cantidad) || 0);
+      const ppp = Number(prodById.get(it.productoId)?.ppp ?? 0);
+      if (regla.impacto === "ingreso")
+        precios.push({ cantidad: q, precioNeto: Number(it.precio) || 0, precioBruto: Number(it.bruto) || 0, ancla: it.ancla });
+      if (regla.generaCosto && regla.deposito !== "no") costo += q * ppp;
+      if (regla.consig === "vender") costo += q * ppp;
+    }
+    // Neto = suma de renglones netos (Reportes); "con IVA" e IVA según la factura que corresponde (§3).
+    const ing = round2(precios.reduce((a, p) => a + renglonNeto(p), 0));
+    const imp = importesComprobante(tipoFact, precios);
+    const conComprobante = esVenta && comprobante !== "sin_comprobante";
+    return {
+      ing,
+      costo,
+      conIva: esVenta ? imp.total : round2(ing * IVA),
+      ivaDebito: conComprobante ? imp.iva : 0,
+      contribucion: ing - costo,
+    };
+  }, [items, prodById, regla, esVenta, comprobante, tipoFact]);
+
+  function setItem(key: string, patch: Partial<(typeof items)[number]>) {
+    setItems((is) => is.map((i) => (i.key === key ? { ...i, ...patch } : i)));
+  }
 
   /** Validaciones al crear (§4): las que bloquean van a un diálogo "Revisá estos puntos". */
   function validar(): string[] {
@@ -330,6 +361,8 @@ export function MovimientoForm({
         productoId: i.productoId,
         cantidad: Number(i.cantidad || 0),
         precioNeto: regla.pidePrecio ? Number(i.precio || 0) : undefined,
+        precioBruto: regla.pidePrecio && i.bruto ? Number(i.bruto) : undefined,
+        precioAncla: regla.pidePrecio ? i.ancla : undefined,
       })),
       ...(esVenta
         ? {
@@ -690,6 +723,8 @@ export function MovimientoForm({
                   productoId: productos[0]?.id ?? "",
                   cantidad: "1",
                   precio: "",
+                  bruto: "",
+                  ancla: "neto",
                   precioAuto: true,
                 },
               ])
@@ -711,7 +746,7 @@ export function MovimientoForm({
             <>
               <span>Precio neto / u</span>
               <span>Con IVA / u</span>
-              <span className="text-right">Subtotal neto</span>
+              <span className="text-right">Subtotal {tipoFact === "A" || !esVenta ? "neto" : "con IVA"}</span>
             </>
           ) : null}
           <span />
@@ -722,7 +757,13 @@ export function MovimientoForm({
             .filter((x) => x.productoId === it.productoId)
             .reduce((a, x) => a + Math.abs(Number(x.cantidad) || 0), 0);
           const sinStock = restaDeposito && p?.stock != null && pedido > p.stock;
-          const precio = Number(it.precio) || 0;
+          const ip: ItemPrecio = {
+            cantidad: Math.abs(Number(it.cantidad) || 0),
+            precioNeto: Number(it.precio) || 0,
+            precioBruto: Number(it.bruto) || 0,
+            ancla: it.ancla,
+          };
+          const subtotal = tipoFact === "A" || !esVenta ? renglonNeto(ip) : renglonBruto(ip);
           return (
             <div
               key={it.key}
@@ -743,7 +784,7 @@ export function MovimientoForm({
                     regla.pidePrecio && it.precioAuto && productoId ? precioSugerido(productoId, esMayorista) : null;
                   setItem(it.key, {
                     productoId,
-                    ...(sugerido != null ? { precio: String(sugerido) } : {}),
+                    ...(sugerido != null ? parPrecio("neto", String(sugerido)) : {}),
                   });
                 }}
               >
@@ -776,22 +817,28 @@ export function MovimientoForm({
               />
               {regla.pidePrecio ? (
                 <>
+                  {/* Los dos son editables: el que se tipea manda (ancla) y el otro se deriva (v1.7 §2). */}
                   <Input
                     type="number"
                     step="any"
                     placeholder="Neto / u"
+                    autoFocus={idx === 0 && !copiarDe && campoPrincipal === "neto"}
+                    className={cn(it.ancla !== "neto" && "text-muted-foreground")}
+                    title={it.ancla === "neto" ? "Precio tipeado (manda)" : "Derivado del precio con IVA"}
                     value={it.precio}
-                    onChange={(e) =>
-                      setItem(it.key, {
-                        precio: e.target.value,
-                        precioAuto: false,
-                      })
-                    }
+                    onChange={(e) => setItem(it.key, { ...parPrecio("neto", e.target.value), precioAuto: false })}
                   />
-                  <Input readOnly tabIndex={-1} className="bg-muted/40 text-muted-foreground" value={precio ? fmtMoney(precio * IVA) : ""} />
-                  <span className="text-right text-sm tabular-nums">
-                    {precio ? fmtMoney(precio * Math.abs(Number(it.cantidad) || 0)) : "—"}
-                  </span>
+                  <Input
+                    type="number"
+                    step="any"
+                    placeholder="Con IVA / u"
+                    autoFocus={idx === 0 && !copiarDe && campoPrincipal === "bruto"}
+                    className={cn(it.ancla !== "bruto" && "text-muted-foreground")}
+                    title={it.ancla === "bruto" ? "Precio tipeado (manda)" : "Derivado del neto"}
+                    value={it.bruto}
+                    onChange={(e) => setItem(it.key, { ...parPrecio("bruto", e.target.value), precioAuto: false })}
+                  />
+                  <span className="text-right text-sm tabular-nums">{subtotal ? fmtMoney(subtotal) : "—"}</span>
                 </>
               ) : null}
               {items.length > 1 ? (
@@ -810,8 +857,8 @@ export function MovimientoForm({
         })}
         {regla.pidePrecio ? (
           <p className="text-[11px] text-muted-foreground">
-            El precio se carga a mano (puede variar por descuentos o cliente). &ldquo;Con IVA / u&rdquo; = neto × 1,21,
-            es lo que paga el cliente.
+            Se puede cargar el neto o el precio con IVA (lo que paga el cliente): el que escribís manda y el otro se
+            calcula. En Factura B / C el renglón va con IVA y el total es la suma de los renglones.
           </p>
         ) : null}
       </div>
