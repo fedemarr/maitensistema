@@ -21,14 +21,29 @@ import { credencialesTN, PROVEEDOR } from "./queries";
 const IVA = 1.21;
 const CLIENTE_TN = "Consumidor final (Tienda Nube)";
 
-/** Verifica el header `x-linkedstore-hmac-sha256` contra el cuerpo crudo. */
+/**
+ * Verifica el header `x-linkedstore-hmac-sha256` contra el cuerpo crudo.
+ * Tiendanube lo manda en HEX (su ejemplo usa `hash_hmac` de PHP); se acepta
+ * también base64 por las dudas. Antes solo se comparaba en base64 y todos los
+ * pedidos desde el #152 quedaban rechazados con 401.
+ */
 export function verificarFirma(rawBody: string, firma: string | null): boolean {
   const secret = process.env.TIENDANUBE_CLIENT_SECRET;
   if (!secret || !firma) return false;
-  const esperado = createHmac("sha256", secret).update(rawBody, "utf8").digest("base64");
-  const a = Buffer.from(esperado);
-  const b = Buffer.from(firma);
-  return a.length === b.length && timingSafeEqual(a, b);
+  const mac = createHmac("sha256", secret).update(rawBody, "utf8").digest();
+  const recibida = firma.trim();
+  const iguales = (esperado: string, dado: string) => {
+    const a = Buffer.from(esperado);
+    const b = Buffer.from(dado);
+    return a.length === b.length && timingSafeEqual(a, b);
+  };
+  const ok = iguales(mac.toString("hex"), recibida.toLowerCase()) || iguales(mac.toString("base64"), recibida);
+  if (!ok) {
+    // Sin datos sensibles: solo el formato, para diagnosticar.
+    const formato = /^[0-9a-f]{64}$/i.test(recibida) ? "hex" : /^[A-Za-z0-9+/]{43}=$/.test(recibida) ? "base64" : "otro";
+    console.warn(`webhook tiendanube: firma no coincide (formato ${formato}, largo ${recibida.length})`);
+  }
+  return ok;
 }
 
 type Resultado =
