@@ -2,6 +2,7 @@ import "server-only";
 
 import { eq } from "drizzle-orm";
 import { redirect } from "next/navigation";
+import { after } from "next/server";
 import { cache } from "react";
 
 import { db } from "@/db";
@@ -22,6 +23,11 @@ export type SessionUser = {
  * del mismo request. Devuelve null si no hay sesión o el perfil está inactivo.
  */
 export const getSessionUser = cache(async (): Promise<SessionUser | null> => {
+  // Vercel debe mantener viva la instancia hasta que venza el idle_timeout
+  // del pool (2 s); de otro modo puede congelar conexiones abiertas.
+  if (process.env.VERCEL_REGION) {
+    after(() => new Promise<void>((resolve) => setTimeout(resolve, 2500)));
+  }
   const supabase = await createClient();
   const {
     data: { user },
