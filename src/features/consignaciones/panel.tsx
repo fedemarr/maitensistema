@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { Fragment, useState, useTransition } from "react";
 import { toast } from "sonner";
 
@@ -61,8 +61,12 @@ export function ConsignacionesPanel({
   admin: boolean;
 }) {
   const router = useRouter();
+  const params = useSearchParams();
   const hoy = hoyStock();
-  const [tab, setTab] = useState<"cli" | "hist" | "conf">("cli");
+  const [tab, setTab] = useState<"cli" | "hist" | "conf">(() => {
+    const t = params.get("tab");
+    return t === "hist" || t === "conf" ? t : "cli";
+  });
   const [filtro, setFiltro] = useState<"todas" | "rendir" | "lote">("todas");
   const [q, setQ] = useState("");
   const [abiertos, setAbiertos] = useState<Record<string, boolean>>({});

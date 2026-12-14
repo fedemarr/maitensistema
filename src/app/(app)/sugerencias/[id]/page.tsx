@@ -46,7 +46,7 @@ export default async function SugerenciaPage({
     <div className="mx-auto max-w-5xl space-y-5">
       <div>
         <Link href="/sugerencias" className="text-sm text-muted-foreground hover:underline">
-          ← Reportes y sugerencias
+          ← Sugerencias
         </Link>
         <h1 className="mt-1 text-2xl font-semibold">
           <span className="text-muted-foreground">#{s.numero}</span> {s.titulo}

@@ -24,6 +24,7 @@ export const MODULOS = [
   "proveedores",
   "reportes",
   "finanzas",
+  "tesoreria",
   "facturacion",
   "integraciones",
   "configuracion",
@@ -41,7 +42,8 @@ export const MODULO_LABEL: Record<Modulo, string> = {
   clientes: "Clientes",
   proveedores: "Proveedores",
   reportes: "Reportes",
-  finanzas: "Finanzas",
+  finanzas: "Contabilidad",
+  tesoreria: "Tesorería",
   facturacion: "Facturación (ARCA / mail)",
   integraciones: "Integraciones (Tienda Nube)",
   configuracion: "Configuración",
@@ -52,11 +54,13 @@ export const MODULO_LABEL: Record<Modulo, string> = {
 export function moduloDesdeRuta(pathname: string): Modulo {
   const seg = pathname.split("/")[1] ?? "";
   if (seg === "config") {
-    return pathname.startsWith("/config/integraciones")
-      ? "integraciones"
-      : "configuracion";
+    if (pathname.startsWith("/config/integraciones")) return "integraciones";
+    if (pathname.startsWith("/config/reglas-conciliacion")) return "tesoreria";
+    return "configuracion";
   }
-  if (seg === "costos-fijos" || seg === "seguridad") return "configuracion";
+  if (seg === "costos-fijos") return "finanzas";
+  if (seg === "seguridad") return "configuracion";
+  if (seg === "tiendanube") return "integraciones";
   return (MODULOS as readonly string[]).includes(seg) ? (seg as Modulo) : "general";
 }
 

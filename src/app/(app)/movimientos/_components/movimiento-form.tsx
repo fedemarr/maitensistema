@@ -96,7 +96,7 @@ const COMPROBANTE_OPCIONES: { k: ComprobanteAlta; titulo: string; sub: string }[
   {
     k: "sin_comprobante",
     titulo: "No lleva comprobante",
-    sub: "Suma en Reportes igual; en Finanzas no genera IVA débito. Se puede revertir.",
+    sub: "Suma en Reportes igual; en Contabilidad no genera IVA débito. Se puede revertir.",
   },
 ];
 
@@ -753,12 +753,12 @@ export function MovimientoForm({
               </p>
             ) : comprobante === "externa" ? (
               <p className="rounded-md border bg-muted/30 px-3 py-2 text-xs">
-                🧾 {cli.nombre} es {CONDICION_IVA_LABEL[condIva]}: corresponde <b>Factura {tipoFact}</b>. Finanzas
+                🧾 {cli.nombre} es {CONDICION_IVA_LABEL[condIva]}: corresponde <b>Factura {tipoFact}</b>. Contabilidad
                 registra el IVA débito igual que una factura del sistema.
               </p>
             ) : (
               <p className="rounded-md border bg-muted/30 px-3 py-2 text-xs">
-                🗂 Sin comprobante: ingreso neto {fmtMoney(resumen.ing)} en Reportes; en Finanzas{" "}
+                🗂 Sin comprobante: ingreso neto {fmtMoney(resumen.ing)} en Reportes; en Contabilidad{" "}
                 <b>no genera IVA débito</b>. Se puede volver a pendiente desde la lista.
               </p>
             )

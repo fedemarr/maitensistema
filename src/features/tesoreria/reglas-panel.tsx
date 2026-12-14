@@ -1,4 +1,5 @@
 ﻿"use client";
+import Link from "next/link";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -45,6 +46,9 @@ export function ReglasPanel({
   }
   return (
     <div className="space-y-5">
+      <Link href="/tesoreria?vista=banco" className="text-sm text-muted-foreground hover:underline">
+        ← Tesorería · Banco y conciliación
+      </Link>
       <h1 className="text-2xl font-semibold">Reglas de conciliación</h1>
       <p className="text-sm text-muted-foreground">
         Código primero; texto después. Solo los códigos automáticos dentro del

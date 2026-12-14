@@ -255,6 +255,11 @@ export function TesoreriaPanel({
             Dónde está la plata, quién nos debe y a quién le debemos.
           </p>
         </div>
+        {vista === "banco" && (
+          <Button variant="outline" render={<Link href="/config/reglas-conciliacion" />}>
+            Configuración · reglas de conciliación
+          </Button>
+        )}
         {editable && vista === "cobranzas" && (
           <div className="flex gap-2">
             <Button

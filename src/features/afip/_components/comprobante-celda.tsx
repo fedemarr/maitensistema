@@ -147,7 +147,7 @@ export function ComprobanteCelda({
             <DialogDescription>
               La venta de <b>{info.cliente ?? "sin cliente"}</b>
               {info.detalle ? ` (${info.detalle})` : ""} queda sin factura. Sigue sumando como ingreso en Reportes y
-              en la ficha del cliente; en Finanzas <b>no genera IVA débito</b>. Podés volverla a pendiente cuando
+              en la ficha del cliente; en Contabilidad <b>no genera IVA débito</b>. Podés volverla a pendiente cuando
               quieras.
             </DialogDescription>
           </DialogHeader>

@@ -71,7 +71,7 @@ export function Campanita() {
         <span className="sr-only">Novedades en reportes</span>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-80">
-        <DropdownMenuLabel>Reportes y sugerencias</DropdownMenuLabel>
+        <DropdownMenuLabel>Sugerencias</DropdownMenuLabel>
         <DropdownMenuSeparator />
         {n === 0 ? (
           <p className="px-2 py-3 text-xs text-muted-foreground">

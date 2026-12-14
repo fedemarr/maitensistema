@@ -119,7 +119,7 @@ export function NuevaSugerenciaDialog() {
           <DialogTitle>Nueva sugerencia</DialogTitle>
           <DialogDescription>
             Un problema, una mejora, una idea o una duda sobre el sistema. Le
-            llega a Fede y lo seguís desde Reportes y sugerencias.
+            llega a Fede y lo seguís desde Sugerencias.
           </DialogDescription>
         </DialogHeader>
 

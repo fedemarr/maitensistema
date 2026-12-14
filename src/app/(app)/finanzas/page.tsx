@@ -14,7 +14,7 @@ import {
 import { requireUser } from "@/lib/auth";
 import { fmtMoney, fmtNumber } from "@/lib/format";
 
-export const metadata = { title: "Finanzas — Maitén" };
+export const metadata = { title: "Contabilidad — Maitén" };
 
 export default async function FinanzasPage() {
   await requireUser();
@@ -39,7 +39,7 @@ export default async function FinanzasPage() {
     {
       href: "/finanzas/iva",
       titulo: "Libro IVA",
-      desc: "D?bito y cr?dito por mes de emisi?n; exportaci?n para la contadora.",
+      desc: "Débito y crédito por mes de emisión; exportación para la contadora.",
     },
     {
       href: "/tesoreria?accion=apertura",
@@ -66,12 +66,17 @@ export default async function FinanzasPage() {
       titulo: "Plan de cuentas",
       desc: "Alta, edición y activación de cuentas contables (admin).",
     },
+    {
+      href: "/costos-fijos",
+      titulo: "Costos fijos",
+      desc: "Presupuesto de gastos fijos por rubro, con vigencia.",
+    },
   ];
 
   return (
     <div className="mx-auto max-w-5xl space-y-5">
       <div>
-        <h1 className="text-2xl font-semibold">Finanzas</h1>
+        <h1 className="text-2xl font-semibold">Contabilidad</h1>
         <p className="text-sm text-muted-foreground">
           Contabilidad de partida doble: cada venta, compra, producción, cobro y
           pago genera su asiento al confirmarse. Las ventas se asientan cuando

@@ -11,14 +11,12 @@ import {
   LandmarkIcon,
   LifeBuoyIcon,
   LayoutDashboardIcon,
-  PlugZapIcon,
-  ShieldCheckIcon,
+  ReceiptTextIcon,
+  SettingsIcon,
   ShoppingCartIcon,
   PackageIcon,
-  ShapesIcon,
   TagIcon,
   TruckIcon,
-  UserCogIcon,
   UsersIcon,
   type LucideIcon,
 } from "lucide-react";
@@ -27,93 +25,112 @@ import { usePathname } from "next/navigation";
 
 import { cn } from "@/lib/utils";
 
-type Item = { href: string; label: string; icon: LucideIcon };
+type Item = {
+  href: string;
+  label: string;
+  icon: LucideIcon;
+  /** Otras rutas que pertenecen al ítem (sus configuraciones viven adentro). */
+  incluye?: string[];
+};
 
-const NAV: { seccion: string; items: Item[] }[] = [
+/**
+ * Menú por áreas (reporte 13/12): Operaciones sigue el proceso de punta a punta,
+ * Comercial es el día a día de la venta, Finanzas es lo de Nati y la contadora.
+ * Las URLs no cambian; las configuraciones propias de un módulo cuelgan de él.
+ */
+const NAV: { seccion: string | null; items: Item[] }[] = [
   {
-    seccion: "Operación",
+    seccion: null,
+    items: [{ href: "/", label: "Inicio", icon: LayoutDashboardIcon }],
+  },
+  {
+    seccion: "Operaciones",
     items: [
-      { href: "/", label: "Inicio", icon: LayoutDashboardIcon },
-      { href: "/movimientos", label: "Movimientos", icon: ArrowLeftRightIcon },
-      { href: "/tiendanube", label: "Pedidos Tienda Nube", icon: ShoppingCartIcon },
-      { href: "/facturacion", label: "Facturación", icon: BookOpenIcon },
-      { href: "/tesoreria", label: "Tesorería", icon: LandmarkIcon },
+      { href: "/proveedores", label: "Proveedores", icon: TruckIcon },
+      { href: "/insumos", label: "Insumos", icon: BeakerIcon },
       { href: "/produccion", label: "Producción", icon: FactoryIcon },
+      { href: "/productos", label: "Productos", icon: PackageIcon },
       { href: "/stock", label: "Stock", icon: BoxesIcon },
-      {
-        href: "/consignaciones",
-        label: "Consignaciones",
-        icon: ClipboardListIcon,
-      },
     ],
   },
   {
-    seccion: "Registros",
+    seccion: "Comercial",
     items: [
-      { href: "/productos", label: "Productos", icon: PackageIcon },
-      { href: "/insumos", label: "Insumos", icon: BeakerIcon },
-      { href: "/precios", label: "Precios", icon: TagIcon },
+      { href: "/movimientos", label: "Movimientos", icon: ArrowLeftRightIcon },
+      { href: "/tiendanube", label: "Pedidos Tienda Nube", icon: ShoppingCartIcon },
+      { href: "/consignaciones", label: "Consignaciones", icon: ClipboardListIcon },
       { href: "/clientes", label: "Clientes", icon: UsersIcon },
-      { href: "/proveedores", label: "Proveedores", icon: TruckIcon },
+      { href: "/precios", label: "Precios", icon: TagIcon },
+    ],
+  },
+  {
+    seccion: "Finanzas",
+    items: [
+      { href: "/facturacion", label: "Facturación", icon: ReceiptTextIcon },
+      {
+        href: "/tesoreria",
+        label: "Tesorería",
+        icon: LandmarkIcon,
+        incluye: ["/config/reglas-conciliacion"],
+      },
+      {
+        href: "/finanzas",
+        label: "Contabilidad",
+        icon: BookOpenIcon,
+        incluye: ["/costos-fijos"],
+      },
     ],
   },
   {
     seccion: "Análisis",
-    items: [
-      { href: "/reportes", label: "Reportes", icon: ChartColumnIcon },
-      { href: "/finanzas", label: "Finanzas", icon: BookOpenIcon },
-    ],
+    items: [{ href: "/reportes", label: "Reportes", icon: ChartColumnIcon }],
   },
   {
     seccion: "Sistema",
     items: [
+      { href: "/sugerencias", label: "Sugerencias", icon: LifeBuoyIcon },
       {
-        href: "/sugerencias",
-        label: "Reportes y sugerencias",
-        icon: LifeBuoyIcon,
+        href: "/config",
+        label: "Configuración",
+        icon: SettingsIcon,
+        incluye: ["/seguridad"],
       },
-    ],
-  },
-  {
-    seccion: "Configuración",
-    items: [
-      { href: "/config/rubros", label: "Rubros", icon: ShapesIcon },
-      {
-        href: "/config/reglas-conciliacion",
-        label: "Reglas de conciliación",
-        icon: LandmarkIcon,
-      },
-      { href: "/costos-fijos", label: "Costos fijos", icon: LandmarkIcon },
-      { href: "/config/usuarios", label: "Usuarios", icon: UserCogIcon },
-      {
-        href: "/config/integraciones",
-        label: "Integraciones",
-        icon: PlugZapIcon,
-      },
-      { href: "/seguridad", label: "Seguridad", icon: ShieldCheckIcon },
     ],
   },
 ];
 
-function isActive(pathname: string, href: string) {
-  if (href === "/") return pathname === "/";
-  return pathname === href || pathname.startsWith(`${href}/`);
+const coincide = (pathname: string, href: string) =>
+  href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(`${href}/`);
+
+/** El ítem activo es el de la ruta más específica que coincide (así
+ * /config/reglas-conciliacion marca Tesorería y no Configuración). */
+function hrefActivo(pathname: string): string | null {
+  let mejor: { href: string; largo: number } | null = null;
+  for (const g of NAV)
+    for (const it of g.items)
+      for (const r of [it.href, ...(it.incluye ?? [])])
+        if (coincide(pathname, r) && (!mejor || r.length > mejor.largo))
+          mejor = { href: it.href, largo: r.length };
+  return mejor?.href ?? null;
 }
 
 export function SideNav({ onNavigate }: { onNavigate?: () => void }) {
   const pathname = usePathname();
+  const activo = hrefActivo(pathname);
 
   return (
     <nav className="flex flex-col gap-5 px-3 py-4">
       {NAV.map((grupo) => (
-        <div key={grupo.seccion}>
-          <p className="px-3 pb-1.5 text-[10px] font-semibold uppercase tracking-[0.09em] text-muted-foreground">
-            {grupo.seccion}
-          </p>
+        <div key={grupo.seccion ?? "inicio"}>
+          {grupo.seccion && (
+            <p className="px-3 pb-1.5 text-[10px] font-semibold uppercase tracking-[0.09em] text-muted-foreground">
+              {grupo.seccion}
+            </p>
+          )}
           <ul className="space-y-0.5">
             {grupo.items.map((it) => {
               const Icon = it.icon;
-              const active = isActive(pathname, it.href);
+              const active = activo === it.href;
               return (
                 <li key={it.href}>
                   <Link

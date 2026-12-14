@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { listCostosFijos } from "@/features/costos-fijos/queries";
 import { listRubros } from "@/features/rubros/queries";
 import { puedeEscribir, requireUser } from "@/lib/auth";
@@ -14,6 +15,9 @@ export default async function CostosFijosPage() {
   return (
     <div className="mx-auto max-w-4xl space-y-4">
       <div>
+        <Link href="/finanzas" className="text-sm text-muted-foreground hover:underline">
+          ← Contabilidad
+        </Link>
         <h1 className="text-2xl font-semibold">Costos fijos</h1>
         <p className="text-sm text-muted-foreground">
           Presupuesto mensual por rubro para comparar con los gastos reales
