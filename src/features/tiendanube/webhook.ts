@@ -8,13 +8,14 @@ import {
   clientes,
   integraciones,
   movimientos,
+  pedidosTiendanube,
   preciosVenta,
   productos,
 } from "@/db/schema";
 import { crearMovimientoComo } from "@/features/movimientos/lib/crear";
 import { registrarAuditoria } from "@/lib/audit";
 import { round2 } from "@/lib/stock";
-import { getOrder } from "./api";
+import { getOrder, getOrdersDesde, listWebhooks, type TNOrder } from "./api";
 import { componentesDeCombo } from "./combos";
 import { credencialesTN, PROVEEDOR } from "./queries";
 
@@ -47,22 +48,102 @@ export function verificarFirma(rawBody: string, firma: string | null): boolean {
 }
 
 type Resultado =
-  | { ok: true; estado: "creado" | "duplicado" | "sin_mapear" }
+  | { ok: true; resultado: ResultadoPedido; movimientoId: string | null }
   | { ok: false; error: string };
 
-/** Procesa un webhook de pedido: lo trae por API y lo carga como venta. */
-export async function procesarPedido(orderId: number): Promise<Resultado> {
+const PAGO_LABEL: Record<string, string> = {
+  pending: "pendiente",
+  authorized: "autorizado (sin acreditar)",
+  abandoned: "abandonado",
+  voided: "anulado",
+  refunded: "devuelto",
+};
+
+/**
+ * Procesa un pedido de Tienda Nube (webhook, control diario o reproceso manual):
+ * lo trae por API, lo carga como venta pendiente de facturar y deja registro de
+ * qué pasó en `pedidos_tiendanube`. Nada se descarta en silencio: lo que no se
+ * puede cargar queda "sin cargar" con el motivo, a la vista en /tiendanube.
+ */
+export async function procesarPedido(
+  orderId: number,
+  origen = "webhook",
+): Promise<Resultado> {
   const cred = await credencialesTN();
-  if (!cred) return { ok: false, error: "Integración no conectada." };
+  if (!cred) {
+    const error = "La integración con Tienda Nube no está conectada.";
+    await registrarPedido(orderId, { resultado: "error", error }, origen);
+    return { ok: false, error };
+  }
+
+  let order: TNOrder;
+  try {
+    order = await getOrder(cred.storeId, cred.token, orderId);
+  } catch (e) {
+    const error = `No se pudo leer el pedido en Tienda Nube: ${e instanceof Error ? e.message : String(e)}`;
+    await registrarPedido(orderId, { resultado: "error", error }, origen);
+    return { ok: false, error };
+  }
+
+  const base = {
+    numero: order.number,
+    fechaPedido: order.created_at.slice(0, 10),
+    comprador: order.contact_name ?? null,
+    total: String(Number(order.total) || 0),
+    estadoPago: order.payment_status,
+    estadoTienda: order.status,
+  };
+  const avisos: string[] = [];
+  if (order.payment_status !== "paid")
+    avisos.push(
+      `Pago ${PAGO_LABEL[order.payment_status] ?? order.payment_status} en Tienda Nube: confirmá el cobro antes de facturar.`,
+    );
 
   const externo = `tiendanube:${orderId}`;
   const yaExiste = await db.query.movimientos.findFirst({
     where: eq(movimientos.origenExterno, externo),
     columns: { id: true },
   });
-  if (yaExiste) return { ok: true, estado: "duplicado" };
+  if (yaExiste) {
+    // Ya cargado: se actualiza el estado (pagó, se canceló…) y se conservan
+    // los avisos de líneas sin mapear de la primera carga.
+    const previo = await db.query.pedidosTiendanube.findFirst({
+      where: eq(pedidosTiendanube.orderId, String(orderId)),
+      columns: { avisos: true },
+    });
+    const sinMapearPrevio = leerAvisos(previo?.avisos).filter((a) =>
+      a.startsWith("Línea sin mapear"),
+    );
+    if (order.status === "cancelled")
+      avisos.push("Cancelado en Tienda Nube después de cargarse: anulá la venta en Movimientos.");
+    const todos = [...sinMapearPrevio, ...avisos];
+    await registrarPedido(
+      orderId,
+      {
+        ...base,
+        resultado: todos.length ? "cargado_con_aviso" : "cargado",
+        avisos: todos,
+        error: null,
+        movimientoId: yaExiste.id,
+      },
+      origen,
+    );
+    return { ok: true, resultado: todos.length ? "cargado_con_aviso" : "cargado", movimientoId: yaExiste.id };
+  }
 
-  const order = await getOrder(cred.storeId, cred.token, orderId);
+  if (order.status === "cancelled") {
+    await registrarPedido(
+      orderId,
+      {
+        ...base,
+        resultado: "cancelado",
+        avisos: ["Cancelado en Tienda Nube antes de cargarse: no se generó venta."],
+        error: null,
+      },
+      origen,
+    );
+    return { ok: true, resultado: "cancelado", movimientoId: null };
+  }
 
   // Reunir los SKU objetivo: líneas simples + componentes de cada combo.
   const skusObjetivo = new Set<string>();
@@ -180,12 +261,30 @@ export async function procesarPedido(orderId: number): Promise<Resultado> {
       : { productoId, cantidad: e.cantidad, precioNeto: round2(e.netoTotal / e.cantidad) };
   });
 
-  if (sinMapear.length) {
-    await anotarSinMapear(order.number, sinMapear);
-  }
   if (items.length === 0) {
-    return { ok: true, estado: "sin_mapear" };
+    // Ningún renglón coincide con un producto del sistema: no se puede armar la
+    // venta (no hay qué descontar de stock), pero queda registrado y a la vista.
+    await registrarPedido(
+      orderId,
+      {
+        ...base,
+        resultado: "sin_cargar",
+        avisos: [
+          ...sinMapear.map(
+            (l) => `Línea sin mapear: ${l}. Cargá ese SKU en el producto (o en combos) y tocá "Reprocesar".`,
+          ),
+          ...avisos,
+        ],
+        error: null,
+      },
+      origen,
+    );
+    return { ok: true, resultado: "sin_cargar", movimientoId: null };
   }
+  for (const l of sinMapear)
+    avisos.unshift(
+      `Línea sin mapear: ${l}. No entró en la venta: agregala editando la venta en Movimientos.`,
+    );
 
   const clienteId = await clienteDelPedido(
     order.contact_name,
@@ -202,14 +301,41 @@ export async function procesarPedido(orderId: number): Promise<Resultado> {
       loteId: "",
       observaciones: `Tiendanube #${order.number}${
         descuento > 0 ? ` · descuento ${descuento.toFixed(2).replace(".", ",")}` : ""
-      }${sinMapear.length ? ` · ${sinMapear.length} línea(s) sin mapear` : ""}`,
+      }${sinMapear.length ? ` · ${sinMapear.length} línea(s) sin mapear` : ""}${
+        order.payment_status !== "paid" ? ` · pago ${PAGO_LABEL[order.payment_status] ?? order.payment_status}` : ""
+      }`,
       items,
     },
     null,
     { origen: "tiendanube", origenExterno: externo },
-  );
+  ).catch((e: unknown) => ({
+    ok: false as const,
+    error: e instanceof Error ? e.message : String(e),
+  }));
 
-  if (!res.ok) return { ok: false, error: res.error };
+  if (!res.ok) {
+    // Webhooks simultáneos (order/created + order/paid): si el otro ya la cargó,
+    // no es un error.
+    const otro = await db.query.movimientos.findFirst({
+      where: eq(movimientos.origenExterno, externo),
+      columns: { id: true },
+    });
+    if (otro) {
+      const resultado: ResultadoPedido = avisos.length ? "cargado_con_aviso" : "cargado";
+      await registrarPedido(
+        orderId,
+        { ...base, resultado, avisos, error: null, movimientoId: otro.id },
+        origen,
+      );
+      return { ok: true, resultado, movimientoId: otro.id };
+    }
+    await registrarPedido(
+      orderId,
+      { ...base, resultado: "error", avisos, error: `No se pudo cargar la venta: ${res.error}` },
+      origen,
+    );
+    return { ok: false, error: res.error };
+  }
 
   await registrarAuditoria({
     actorId: null,
@@ -222,8 +348,107 @@ export async function procesarPedido(orderId: number): Promise<Resultado> {
   // Adenda v1.5 §7: la venta de Tienda Nube entra PENDIENTE de facturar, como
   // cualquier otra. Nunca se factura sola: la emite Nati con el botón (o la carga
   // como externa si ya la hizo en ARCA). El contador de Inicio se la muestra.
+  const resultado: ResultadoPedido = avisos.length ? "cargado_con_aviso" : "cargado";
+  await registrarPedido(
+    orderId,
+    { ...base, resultado, avisos, error: null, movimientoId: res.id },
+    origen,
+  );
+  return { ok: true, resultado, movimientoId: res.id };
+}
 
-  return { ok: true, estado: "creado" };
+export type ResultadoPedido =
+  | "cargado"
+  | "cargado_con_aviso"
+  | "sin_cargar"
+  | "cancelado"
+  | "error";
+
+function leerAvisos(s: string | null | undefined): string[] {
+  try {
+    const v = JSON.parse(s ?? "[]");
+    return Array.isArray(v) ? v.map(String) : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Deja constancia del pedido y de qué se hizo con él. Si los avisos cambian,
+ * vuelve a quedar "sin revisar" para que aparezca de nuevo en Inicio.
+ */
+export async function registrarPedido(
+  orderId: number,
+  d: {
+    resultado: ResultadoPedido;
+    numero?: number;
+    fechaPedido?: string;
+    comprador?: string | null;
+    total?: string;
+    estadoPago?: string;
+    estadoTienda?: string;
+    avisos?: string[];
+    error?: string | null;
+    movimientoId?: string | null;
+  },
+  origen: string,
+) {
+  const previo = await db.query.pedidosTiendanube.findFirst({
+    where: eq(pedidosTiendanube.orderId, String(orderId)),
+  });
+  const avisos = JSON.stringify(d.avisos ?? leerAvisos(previo?.avisos));
+  const cambio =
+    !previo || previo.avisos !== avisos || previo.resultado !== d.resultado || (previo.error ?? null) !== (d.error ?? null);
+  const datos = {
+    resultado: d.resultado,
+    avisos,
+    error: d.error === undefined ? (previo?.error ?? null) : d.error,
+    ultimoOrigen: origen,
+    ...(d.numero !== undefined ? { numero: d.numero } : {}),
+    ...(d.fechaPedido !== undefined ? { fechaPedido: d.fechaPedido } : {}),
+    ...(d.comprador !== undefined ? { comprador: d.comprador } : {}),
+    ...(d.total !== undefined ? { total: d.total } : {}),
+    ...(d.estadoPago !== undefined ? { estadoPago: d.estadoPago } : {}),
+    ...(d.estadoTienda !== undefined ? { estadoTienda: d.estadoTienda } : {}),
+    ...(d.movimientoId !== undefined ? { movimientoId: d.movimientoId } : {}),
+  };
+  if (!previo) {
+    await db
+      .insert(pedidosTiendanube)
+      .values({ orderId: String(orderId), ...datos })
+      .onConflictDoNothing();
+    return;
+  }
+  await db
+    .update(pedidosTiendanube)
+    .set({
+      ...datos,
+      intentos: sql`${pedidosTiendanube.intentos} + 1`,
+      ...(cambio ? { revisadoPor: null, revisadoEn: null } : {}),
+    })
+    .where(eq(pedidosTiendanube.id, previo.id));
+}
+
+/** Último webhook recibido / firmas rechazadas (para el estado de la integración). */
+export async function anotarEventoIntegracion(
+  campo: "ultimoWebhook" | "firmaInvalida",
+  valor: Record<string, unknown>,
+) {
+  const row = await db.query.integraciones.findFirst({
+    where: eq(integraciones.proveedor, PROVEEDOR),
+  });
+  if (!row) return;
+  const datos = row.datos ? safeParse(row.datos) : {};
+  const prev = (datos[campo] as Record<string, unknown> | undefined) ?? {};
+  datos[campo] = {
+    ...valor,
+    fecha: new Date().toISOString(),
+    ...(campo === "firmaInvalida" ? { veces: (Number(prev.veces) || 0) + 1 } : {}),
+  };
+  await db
+    .update(integraciones)
+    .set({ datos: JSON.stringify(datos) })
+    .where(eq(integraciones.proveedor, PROVEEDOR));
 }
 
 /**
@@ -300,26 +525,68 @@ function repartirCombo(
   return totales.map((t, i) => round2(t / comps[i].cantidad));
 }
 
-async function anotarSinMapear(pedido: number, lineas: string[]) {
-  const row = await db.query.integraciones.findFirst({
-    where: eq(integraciones.proveedor, PROVEEDOR),
-  });
-  const datos = row?.datos ? safeParse(row.datos) : {};
-  const prev = Array.isArray(datos.sinMapear) ? datos.sinMapear : [];
-  datos.sinMapear = [
-    { pedido, lineas, fecha: new Date().toISOString() },
-    ...prev,
-  ].slice(0, 20);
-  await db
-    .update(integraciones)
-    .set({ datos: JSON.stringify(datos) })
-    .where(eq(integraciones.proveedor, PROVEEDOR));
-}
-
 function safeParse(s: string): Record<string, unknown> {
   try {
     return JSON.parse(s);
   } catch {
     return {};
   }
+}
+
+/**
+ * Control contra la tienda: trae los pedidos de los últimos `dias` y procesa los
+ * que el sistema no tiene (webhook perdido), los que quedaron con error o sin
+ * cargar, y los que cambiaron de estado de pago o se cancelaron. Lo corre el
+ * cron diario y el botón "Controlar contra Tienda Nube".
+ */
+export async function controlarPedidos(dias = 60, origen = "control_diario") {
+  const cred = await credencialesTN();
+  if (!cred) throw new Error("La integración con Tienda Nube no está conectada.");
+  const desde = new Date(Date.now() - dias * 86_400_000).toISOString();
+  const [enTienda, registrados, webhooks] = await Promise.all([
+    getOrdersDesde(cred.storeId, cred.token, desde),
+    db.select().from(pedidosTiendanube),
+    listWebhooks(cred.storeId, cred.token).catch(() => null),
+  ]);
+  const porId = new Map(registrados.map((r) => [r.orderId, r]));
+  let procesados = 0,
+    nuevos = 0,
+    errores = 0;
+  for (const o of enTienda) {
+    const r = porId.get(String(o.id));
+    const hayQue =
+      !r ||
+      r.resultado === "error" ||
+      r.resultado === "sin_cargar" ||
+      (r.estadoPago ?? "") !== o.payment_status ||
+      (r.estadoTienda ?? "") !== o.status;
+    if (!hayQue) continue;
+    procesados++;
+    if (!r) nuevos++;
+    const res = await procesarPedido(o.id, origen);
+    if (!res.ok) errores++;
+  }
+  const resumen = {
+    enTienda: enTienda.length,
+    procesados,
+    nuevos,
+    errores,
+    /** Eventos registrados en la tienda que apuntan a este sistema (null = no se pudo leer). */
+    webhooks: webhooks
+      ? webhooks.filter((w) => w.url.includes("/api/tiendanube/webhook")).map((w) => ({ evento: w.event, url: w.url }))
+      : null,
+    fecha: new Date().toISOString(),
+  };
+  const row = await db.query.integraciones.findFirst({
+    where: eq(integraciones.proveedor, PROVEEDOR),
+  });
+  if (row) {
+    const datos = row.datos ? safeParse(row.datos) : {};
+    datos.ultimoControl = resumen;
+    await db
+      .update(integraciones)
+      .set({ datos: JSON.stringify(datos) })
+      .where(eq(integraciones.proveedor, PROVEEDOR));
+  }
+  return resumen;
 }

@@ -1,5 +1,6 @@
 import { AlertasStock } from "@/features/stock/alertas";
 import { alertasConsignacion } from "@/features/consignaciones/queries";
+import { alertasTN } from "@/features/tiendanube/queries";
 import { listStockProductos } from "@/features/stock/queries";
 import Link from "next/link";
 
@@ -24,10 +25,11 @@ const MESES = [
 export default async function DashboardPage() {
   const user = await requireUser();
   const editable = puedeEscribir(user.rol);
-  const [r, stock, consig] = await Promise.all([
+  const [r, stock, consig, tn] = await Promise.all([
     resumenInicio(),
     listStockProductos(),
     alertasConsignacion(),
+    alertasTN(),
   ]);
 
   const ahora = new Date();
@@ -93,6 +95,20 @@ export default async function DashboardPage() {
         </p>
       </div>
 
+      {(tn.firmaRechazada || tn.conProblema > 0) && (
+        <Link
+          href="/tiendanube"
+          className="block rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-900 hover:bg-red-100 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200"
+        >
+          ⛔ <b>Tienda Nube:</b>{" "}
+          {tn.firmaRechazada
+            ? "la tienda está mandando pedidos que el sistema rechaza. "
+            : ""}
+          {tn.conProblema > 0
+            ? `${tn.conProblema} pedido${tn.conProblema === 1 ? "" : "s"} para revisar (sin cargar, con error o con aviso).`
+            : ""}
+        </Link>
+      )}
       <AlertasStock productos={stock}/>
       {consig.vencidos.length > 0 && (
         <Link

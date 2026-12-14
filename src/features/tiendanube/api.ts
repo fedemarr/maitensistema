@@ -64,8 +64,11 @@ export type TNOrder = {
   /** DNI o CUIT que el comprador cargó en el checkout (puede venir vacío). */
   contact_identification: string | null;
   payment_status: string;
+  /** open | closed | cancelled */
+  status: string;
   gateway: string | null;
   created_at: string;
+  total: string;
   /** Suma de los productos, antes de descuentos y envío. */
   subtotal: string;
   /** Descuento total del pedido (cupón + medio de pago). El envío va aparte. */
@@ -82,6 +85,34 @@ export type TNOrder = {
 
 export const getOrder = (storeId: string, token: string, orderId: number) =>
   req<TNOrder>(storeId, token, `/orders/${orderId}`);
+
+export type TNOrderResumen = Pick<
+  TNOrder,
+  "id" | "number" | "created_at" | "payment_status" | "status" | "total" | "contact_name"
+>;
+
+/** Pedidos creados desde una fecha (paginado), para el control contra la tienda. */
+export async function getOrdersDesde(
+  storeId: string,
+  token: string,
+  desdeIso: string,
+): Promise<TNOrderResumen[]> {
+  const out: TNOrderResumen[] = [];
+  for (let page = 1; page <= 20; page++) {
+    const chunk = await req<TNOrderResumen[]>(
+      storeId,
+      token,
+      `/orders?created_at_min=${encodeURIComponent(desdeIso)}&per_page=200&page=${page}&fields=id,number,created_at,payment_status,status,total,contact_name`,
+    ).catch((e: Error) => {
+      // Tiendanube responde 404 cuando la página pedida ya no tiene pedidos.
+      if (/→ 404/.test(e.message)) return [] as TNOrderResumen[];
+      throw e;
+    });
+    out.push(...chunk);
+    if (chunk.length < 200) break;
+  }
+  return out;
+}
 
 export type TNVariant = { id: number; product_id: number; sku: string | null; stock: number };
 export type TNProduct = { id: number; variants: TNVariant[] };

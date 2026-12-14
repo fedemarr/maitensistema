@@ -1,5 +1,7 @@
 "use client";
 
+import Link from "next/link";
+
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { toast } from "sonner";
@@ -62,9 +64,6 @@ export function IntegracionesPanel({
     });
   }
 
-  const sinMapear = Array.isArray(tn?.datos?.sinMapear)
-    ? (tn!.datos!.sinMapear as { pedido: number; lineas: string[]; fecha: string }[])
-    : [];
   const resumen = tn?.datos?.ultimoSyncResumen as
     | { actualizados: number; sinMatch: number; errores: number }
     | undefined;
@@ -136,32 +135,18 @@ export function IntegracionesPanel({
         </CardContent>
       </Card>
 
-      {sinMapear.length > 0 ? (
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">Líneas sin mapear</CardTitle>
-            <p className="text-xs text-muted-foreground">
-              Pedidos que entraron con productos cuyo SKU no coincide con ninguno
-              del sistema. Esas líneas no descontaron stock.
-            </p>
-          </CardHeader>
-          <CardContent className="space-y-2 text-sm">
-            {sinMapear.map((s, i) => (
-              <div key={i} className="rounded border bg-muted/30 px-3 py-2">
-                <span className="font-medium">Pedido #{s.pedido}</span>{" "}
-                <span className="text-xs text-muted-foreground">
-                  {fmt(s.fecha)}
-                </span>
-                <ul className="mt-1 list-disc pl-5 text-muted-foreground">
-                  {s.lineas.map((l, j) => (
-                    <li key={j}>{l}</li>
-                  ))}
-                </ul>
-              </div>
-            ))}
-          </CardContent>
-        </Card>
-      ) : null}
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">Pedidos recibidos</CardTitle>
+          <p className="text-xs text-muted-foreground">
+            Cada pedido, qué se hizo con él, los que no se pudieron cargar y por qué:{" "}
+            <Link href="/tiendanube" className="text-primary underline">
+              Pedidos Tienda Nube
+            </Link>
+            .
+          </p>
+        </CardHeader>
+      </Card>
     </div>
   );
 }

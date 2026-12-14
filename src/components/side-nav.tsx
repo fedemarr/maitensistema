@@ -13,6 +13,7 @@ import {
   LayoutDashboardIcon,
   PlugZapIcon,
   ShieldCheckIcon,
+  ShoppingCartIcon,
   PackageIcon,
   ShapesIcon,
   TagIcon,
@@ -34,6 +35,7 @@ const NAV: { seccion: string; items: Item[] }[] = [
     items: [
       { href: "/", label: "Inicio", icon: LayoutDashboardIcon },
       { href: "/movimientos", label: "Movimientos", icon: ArrowLeftRightIcon },
+      { href: "/tiendanube", label: "Pedidos Tienda Nube", icon: ShoppingCartIcon },
       { href: "/facturacion", label: "Facturación", icon: BookOpenIcon },
       { href: "/tesoreria", label: "Tesorería", icon: LandmarkIcon },
       { href: "/produccion", label: "Producción", icon: FactoryIcon },

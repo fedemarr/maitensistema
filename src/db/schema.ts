@@ -904,6 +904,41 @@ export const integraciones = pgTable("integraciones", {
 });
 
 /**
+ * Cada pedido de Tienda Nube que llegó (webhook o control diario) y qué se hizo
+ * con él. Nunca se descarta en silencio: lo que no se pudo cargar queda acá con
+ * su motivo, visible en /tiendanube y en Inicio.
+ */
+export const pedidosTiendanube = pgTable("pedidos_tiendanube", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  /** id interno de Tienda Nube (el del webhook). */
+  orderId: text("order_id").notNull().unique(),
+  /** N.º de pedido que ve la tienda (#158). */
+  numero: integer("numero"),
+  fechaPedido: date("fecha_pedido"),
+  comprador: text("comprador"),
+  total: money("total"),
+  /** payment_status de Tienda Nube: pending | authorized | paid | voided | refunded… */
+  estadoPago: text("estado_pago"),
+  /** status de Tienda Nube: open | closed | cancelled. */
+  estadoTienda: text("estado_tienda"),
+  /** "cargado" | "cargado_con_aviso" | "sin_cargar" | "cancelado" | "error" */
+  resultado: text("resultado").notNull(),
+  /** JSON: string[] con los avisos (líneas sin mapear, pago pendiente, cancelado…). */
+  avisos: text("avisos").notNull().default("[]"),
+  error: text("error"),
+  movimientoId: uuid("movimiento_id").references(() => movimientos.id, {
+    onDelete: "set null",
+  }),
+  /** "webhook:order/created" | "control_diario" | "manual"… */
+  ultimoOrigen: text("ultimo_origen"),
+  intentos: integer("intentos").notNull().default(1),
+  /** Alguien lo miró y lo dio por resuelto: sale de los avisos de Inicio. */
+  revisadoPor: uuid("revisado_por").references(() => perfiles.id),
+  revisadoEn: timestamp("revisado_en", { withTimezone: true }),
+  ...timestamps,
+});
+
+/**
  * Comprobantes AFIP/ARCA (WSFEv1): facturas y notas de crédito. Un
  * movimiento puede tener como mucho UNA factura original (A o B) — se
  * valida en la app, no acá, porque también puede tener varias notas de
