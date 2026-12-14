@@ -1,4 +1,7 @@
-﻿"use client";
+"use client";
+import { Fecha } from "@/components/gestion/fecha";
+import { etiquetaIva } from "@/lib/iva";
+
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -228,7 +231,7 @@ export function FormularioFactura({
               ))}
           </Elegir>
           <small className="text-xs text-muted-foreground">
-            {cli?.condicionIva?.replaceAll("_", " ")} ·{" "}
+            {etiquetaIva(cli?.condicionIva)} ·{" "}
             {cli?.mailFacturacion ||
               cli?.mailContacto ||
               "Sin mail: completar en Clientes"}
@@ -300,7 +303,7 @@ export function FormularioFactura({
                     )
                     .map((v) => (
                       <option key={v.id} value={v.id}>
-                        {v.fecha} ·{" "}
+                        {<Fecha value={v.fecha}/>} ·{" "}
                         {
                           d.clientes.find((c) => c.id === v.clienteId)
                             ?.razonSocial

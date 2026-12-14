@@ -1,4 +1,5 @@
-﻿import "server-only";
+import { tomarFefo, bloquearStock } from "@/features/stock/fefo";
+import "server-only";
 import { importesNc } from "../calculos";
 import { and, eq, sql } from "drizzle-orm";
 
@@ -11,7 +12,6 @@ import {
   movimientoItems,
   movimientoItemLotes,
   stockLotes,
-  lotes,
   borradoresFactura,
   ccMovimientos,
   consignaciones,
@@ -65,6 +65,7 @@ export async function emitirComo(
   const u = { id: actorId };
   const id = await db.transaction(
     async (tx) => {
+      await bloquearStock(tx);
       await bloquear(tx);
       const repetida = await tx.query.facturas.findFirst({
         where: eq(facturas.solicitudId, d.solicitudId),
@@ -274,16 +275,8 @@ export async function emitirComo(
           if (!prod || !prod.activo || prod.esInsumo)
             throw new Error("Producto inválido.");
           (it as ItemFactura & { sku?: string }).sku = prod.sku;
-          const lot = await tx
-            .select({
-              loteId: stockLotes.loteId,
-              unidades: stockLotes.unidadesEnDeposito,
-              fecha: lotes.fecha,
-            })
-            .from(stockLotes)
-            .innerJoin(lotes, eq(lotes.id, stockLotes.loteId))
-            .where(eq(stockLotes.productoId, prod.id))
-            .orderBy(lotes.fecha);
+          const { tomas } = await tomarFefo(tx,prod.id,it.cantidad);
+          const lot = tomas.map(t=>({loteId:t.loteId,unidades:t.cantidad}));
           let queda = it.cantidad;
           const csto = dinero(it.cantidad * Number(prod.ppp));
           costo = dinero(costo + csto);

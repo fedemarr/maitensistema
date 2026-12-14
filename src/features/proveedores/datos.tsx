@@ -1,4 +1,6 @@
-﻿"use client";
+"use client";
+import { etiquetaIva } from "@/lib/iva";
+
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Tarjeta } from "@/components/gestion/primitives";
@@ -16,7 +18,7 @@ export function DatosProveedor({
       ? [
           ["Razón social", p.nombre],
           ["CUIT", p.cuit],
-          ["Condición IVA", p.condicionIva.replaceAll("_", " ")],
+          ["Condición IVA", etiquetaIva(p.condicionIva)],
           ["Domicilio", p.domicilio],
         ]
       : tab === "contacto"

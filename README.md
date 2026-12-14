@@ -202,3 +202,41 @@ segunda etapa, tal como indica la entrega.
 - `pnpm typecheck`, `pnpm lint`, `pnpm build` y `pnpm db:generate`.
 - Las pruebas no cargan `.env.local`, no escriben en Supabase, no piden CAE reales
   ni envían correos. El puerto local 54329 debe estar libre.
+
+## Adenda v1.11 — Stock y reportes del 12/12
+
+`/stock` reúne lotes, vencimientos, conteos, bajas, historial y configuración.
+Los conteos guardan el usuario, los lotes efectivamente contados, los motivos y
+el PPP; al confirmar generan movimientos y un único asiento. Si cambia el stock
+o el PPP durante el conteo, se descarta el borrador y se vuelve a contar.
+Los ajustes confirmados se corrigen con otro conteo. El historial permite
+descargar el acta y consultar el asiento y los movimientos originales del lote.
+
+Las salidas de depósito y de consignación usan FEFO; por defecto excluyen lotes
+vencidos. Tiendanube publica solamente stock habilitado. Los umbrales iniciales
+son 90/30 días. La vida útil queda pendiente hasta que Gina la informe; los lotes
+históricos conservan sus cantidades y las fechas sin respaldo no se inventan.
+Producción exige vida útil y registra elaboración y vencimiento al cerrar.
+
+La apertura de stock agrega el movimiento que respalda un saldo inicial y su
+asiento contra Capital, sin volver a sumar unidades al depósito. Se confirma
+por administración a la fecha de corte, coordinada con la apertura contable.
+
+La migración `0014_stock_v111` también imputa los pagos históricos de proveedores
+por FIFO, conservando los asientos y la CC originales; los excedentes quedan a
+cuenta. La excepción solicitada para eliminar el proveedor exacto de prueba se
+ejecuta con `scripts/remove-test-supplier.mts --apply`: exige respaldo reciente y
+verifica que importes y referencias coincidan antes de eliminar sus datos.
+
+Publicación: respaldo con `scripts/release-backup.mts`, ensayo con
+`scripts/release-rehearse-stock.mts --cleanup`, `pnpm db:migrate`, limpieza
+explícita del proveedor de prueba y despliegue. Nunca subir `backups/` ni los
+adjuntos de las socias al repositorio público.
+
+Se unificó la presentación de fechas e IVA. Los accesos desde Clientes y
+Proveedores ya abrían Recibo / Orden de pago; Sugerencias ya incluía los campos,
+estados, filtros, comentarios, permisos y avisos pedidos, por lo que se conservan.
+
+`pnpm test` cubre también FEFO, vencimientos, conteo parcial y sin diferencias,
+motivos, permisos, doble confirmación, concurrencia de stock, apertura sin
+duplicación, baja con consignación y migración de pagos/anticipos históricos.

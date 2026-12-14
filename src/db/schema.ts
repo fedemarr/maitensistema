@@ -293,6 +293,7 @@ export const productos = pgTable("productos", {
   }),
   presentacion: text("presentacion"), // "250 ml" / "60 g"
   stockMinimo: integer("stock_minimo").notNull().default(0),
+  vidaUtilMeses: integer("vida_util_meses"),
   online: boolean("online").notNull().default(false),
   esInsumo: boolean("es_insumo").notNull().default(false),
   activo: boolean("activo").notNull().default(true),
@@ -316,6 +317,77 @@ export const productos = pgTable("productos", {
 });
 
 /* ── Recetas (físico puro, versionadas con vigencia) ───────── */
+
+export const configuracionStock = pgTable("configuracion_stock", {
+  id: integer("id").primaryKey().default(1),
+  umbralAmarilloDias: integer("umbral_amarillo_dias").notNull().default(90),
+  umbralRojoDias: integer("umbral_rojo_dias").notNull().default(30),
+  vencidoBloquea: boolean("vencido_bloquea").notNull().default(true),
+  elaboracionOrigen: text("elaboracion_origen")
+    .notNull()
+    .default("CIERRE_ORDEN"),
+});
+
+export const motivosAjuste = pgTable("motivos_ajuste", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  nombre: text("nombre").notNull().unique(),
+  tratamiento: text("tratamiento").notNull(),
+  cuentaContableId: uuid("cuenta_contable_id").references(
+    (): AnyPgColumn => planCuentas.id,
+  ),
+  activo: boolean("activo").notNull().default(true),
+});
+
+export const conteosStock = pgTable("conteos_stock", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  fecha: date("fecha").notNull(),
+  usuarioId: uuid("usuario_id")
+    .notNull()
+    .references(() => perfiles.id),
+  tipo: text("tipo").notNull(),
+  productoId: uuid("producto_id").references((): AnyPgColumn => productos.id),
+  loteId: uuid("lote_id").references((): AnyPgColumn => lotes.id),
+  estado: text("estado").notNull().default("BORRADOR"),
+  lotesContados: integer("lotes_contados").notNull().default(0),
+  lotesConDiferencia: integer("lotes_con_diferencia").notNull().default(0),
+  faltanteU: integer("faltante_u").notNull().default(0),
+  sobranteU: integer("sobrante_u").notNull().default(0),
+  impacto: money("impacto"),
+  asientoId: uuid("asiento_id").references((): AnyPgColumn => asientos.id),
+  confirmadoEn: timestamp("confirmado_en", { withTimezone: true }),
+  destinoBaja: text("destino_baja"),
+  retirarConsignacion: boolean("retirar_consignacion").notNull().default(false),
+  ...timestamps,
+});
+
+export const conteoLineas = pgTable(
+  "conteo_lineas",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    conteoId: uuid("conteo_id")
+      .notNull()
+      .references(() => conteosStock.id),
+    productoId: uuid("producto_id")
+      .notNull()
+      .references((): AnyPgColumn => productos.id),
+    loteId: uuid("lote_id")
+      .notNull()
+      .references((): AnyPgColumn => lotes.id),
+    segunSistema: integer("segun_sistema").notNull(),
+    contado: integer("contado"),
+    diferencia: integer("diferencia"),
+    motivoId: uuid("motivo_id").references(() => motivosAjuste.id),
+    nota: text("nota"),
+    ppp: money("ppp"),
+    movimientoId: uuid("movimiento_id").references(
+      (): AnyPgColumn => movimientos.id,
+    ),
+  },
+  (t) => [
+    uniqueIndex("conteo_linea_lote").on(t.conteoId, t.productoId, t.loteId),
+    check("conteo_no_negativo", sql`${t.contado} is null or ${t.contado} >= 0`),
+  ],
+);
 
 export const recetas = pgTable("recetas", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -347,6 +419,10 @@ export const lotes = pgTable("lotes", {
   id: uuid("id").primaryKey().defaultRandom(),
   nombre: text("nombre").notNull().unique(),
   fecha: date("fecha").notNull().defaultNow(),
+  fechaElaboracion: date("fecha_elaboracion"),
+  fechaVencimiento: date("fecha_vencimiento"),
+  vencimientoOrigen: text("vencimiento_origen").notNull().default("PENDIENTE"),
+  vencimientoMotivo: text("vencimiento_motivo"),
   /** Un lote puede abarcar los dos productos. */
   productoId: uuid("producto_id").references(() => productos.id, {
     onDelete: "set null",
@@ -535,6 +611,7 @@ export const movimientos = pgTable("movimientos", {
   vence: date("vence"),
   estadoCobro: text("estado_cobro").notNull().default("pendiente"),
   tipo: tipoMovimiento("tipo").notNull(),
+  conteoId: uuid("conteo_id").references((): AnyPgColumn => conteosStock.id),
   clienteId: uuid("cliente_id").references(() => clientes.id, {
     onDelete: "set null",
   }),

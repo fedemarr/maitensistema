@@ -21,11 +21,22 @@ await pg.exec(
     "",
   ),
 );
+await pg.exec(`DO $$ DECLARE p uuid; c uuid; r uuid; BEGIN
+SELECT id INTO r FROM rubros WHERE nombre='Insumos';
+INSERT INTO proveedores(nombre) VALUES('TEST MIG FIFO') RETURNING id INTO p;
+INSERT INTO compras_insumo(proveedor_id,total,medio_pago) VALUES(p,50000,'credito') RETURNING id INTO c;
+INSERT INTO comprobantes_proveedor(proveedor_id,rubro_id,tipo,numero,fecha_emision,vencimiento,periodo_devengado,total,neto,origen,origen_id) VALUES(p,r,'SIN_COMPROBANTE','MIG-TEST-FIFO',current_date-10,current_date-5,to_char(current_date,'YYYY-MM'),50000,50000,'compra_insumos',c);
+INSERT INTO cc_movimientos(entidad_tipo,entidad_id,concepto,origen,debe,haber,compra_id) VALUES('proveedor',p,'Compra de prueba','compra_credito',0,50000,c),('proveedor',p,'Pago anterior','pago',40000,0,null);
+INSERT INTO proveedores(nombre) VALUES('TEST MIG ANTICIPO') RETURNING id INTO p;
+INSERT INTO cc_movimientos(entidad_tipo,entidad_id,concepto,origen,debe,haber) VALUES('proveedor',p,'Anticipo anterior','pago',5000,0);
+END $$;`);
+await pg.exec(readFileSync("drizzle/0014_stock_v111.sql","utf8").replaceAll("--> statement-breakpoint",""));
 console.log("MIGRACIÓN: OK");
 const server = new PGLiteSocketServer({
   db: pg,
   host: "127.0.0.1",
   port: 54329,
+  maxConnections: 25,
 });
 await server.start();
 console.log("TEST_DB_READY");

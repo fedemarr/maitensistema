@@ -16,7 +16,8 @@ import { ProduccionTabs } from "./_components/produccion-tabs";
 
 export const metadata = { title: "Producción — Maitén" };
 
-export default async function ProduccionPage() {
+export default async function ProduccionPage({searchParams}:{searchParams:Promise<{producto?:string}>}) {
+  const {producto:productoInicial}=await searchParams;
   const user = await requireUser();
   const editable = puedeEscribir(user.rol);
 
@@ -50,6 +51,8 @@ export default async function ProduccionPage() {
 
       {editable ? (
         <PlanificarForm
+          key={productoInicial??"plan"}
+          productoInicial={productoInicial}
           terminados={terminados}
           lotes={lotes}
           recetas={recetas}

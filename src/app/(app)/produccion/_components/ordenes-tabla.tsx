@@ -1,4 +1,6 @@
 "use client";
+import { hoyStock } from "@/features/stock/schema";
+
 
 import { useState } from "react";
 import { toast } from "sonner";
@@ -45,6 +47,7 @@ export function OrdenesTabla({
 }) {
   const [cierre, setCierre] = useState<OrdenParaCerrar | null>(null);
   const [obt, setObt] = useState("");
+  const [fechaElaboracion,setFechaElaboracion]=useState(hoyStock());
   const [fabReal, setFabReal] = useState("");
   const [reales, setReales] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
@@ -56,6 +59,7 @@ export function OrdenesTabla({
       return;
     }
     setCierre(o);
+    setFechaElaboracion(o.elaboracionOrigen === "FABRICA" ? "" : hoyStock());
     setObt(String(o.unidadesPlanificadas));
     setFabReal(String(Number(o.fabricacionCotizada)));
     // Precargar el real EXACTO con el teórico (sin redondear), para que el
@@ -96,6 +100,7 @@ export function OrdenesTabla({
     setBusy(true);
     const res = await cerrarOrden({
       ordenId: cierre.id,
+      fechaElaboracion: fechaElaboracion || undefined,
       unidadesObtenidas: Number(obt || 0),
       fabricacionCobrada: Number(fabReal || 0),
       consumos: cierre.lineas.map((l) => ({
@@ -261,6 +266,8 @@ export function OrdenesTabla({
                 : "Cerrar orden"}
             </DialogTitle>
           </DialogHeader>
+          <Label>Fecha de elaboración (la que informa la fábrica)</Label><Input type="date" value={fechaElaboracion} onChange={e=>setFechaElaboracion(e.target.value)}/>
+
           {cierre ? (
             <div className="space-y-4">
               <div className="max-h-[40vh] overflow-auto rounded-lg border">

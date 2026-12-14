@@ -1,5 +1,6 @@
 "use client";
 
+
 import { useRouter } from "next/navigation";
 import { useId, useMemo, useState } from "react";
 import { toast } from "sonner";
@@ -130,6 +131,7 @@ export function MovimientoForm({
         ? (pre!.tipo as TipoManual)
         : "venta"),
   );
+  const [tipoElegido,setTipoElegido]=useState(pre?.tipo!=="elegir");
   const regla = reglaDe(tipo);
   const esVenta = llevaFacturacion(tipo);
   const consumidorFinal = clientes.find((c) => c.razonSocial === CONSUMIDOR_FINAL || c.nombre === CONSUMIDOR_FINAL);
@@ -298,6 +300,7 @@ export function MovimientoForm({
   /** Validaciones al crear (§4): las que bloquean van a un diálogo "Revisá estos puntos". */
   function validar(): string[] {
     const e: string[] = [];
+    if(!tipoElegido)e.push("Elegí el tipo de movimiento.");
     if (esVenta && !clienteId) e.push('Una venta necesita cliente. Si no está identificado, elegí "Consumidor final".');
     if (clienteId === NUEVO_CLI && !nuevoNombre.trim()) e.push("Poné el nombre del cliente nuevo.");
     if (!items.length || items.some((it) => tipo !== "ajuste" && !(Number(it.cantidad) > 0)))
@@ -408,11 +411,12 @@ export function MovimientoForm({
         <div className="grid gap-1.5">
           <Label className="text-xs">Tipo *</Label>
           <Select
-            items={TIPOS_MANUAL.map((t) => ({ label: TIPO_LABEL[t], value: t }))}
-            value={tipo}
+            items={TIPOS_MANUAL.filter(t=>t!=="ajuste").map((t) => ({ label: TIPO_LABEL[t], value: t }))}
+            value={tipoElegido?tipo:null}
             onValueChange={(v) => {
               const nuevo = (v as TipoManual) ?? "venta";
               setTipo(nuevo);
+              setTipoElegido(true);
               // Venta: default "Consumidor final" (D-37); el resto arranca sin cliente.
               const def = llevaFacturacion(nuevo) && reglaDe(nuevo).tercero !== "ninguno" ? (consumidorFinal ?? null) : null;
               setClienteId(def?.id ?? "");
@@ -420,10 +424,10 @@ export function MovimientoForm({
             }}
           >
             <SelectTrigger className="w-full">
-              <SelectValue />
+              <SelectValue placeholder="Elegí el tipo" />
             </SelectTrigger>
             <SelectContent>
-              {TIPOS_MANUAL.map((t) => (
+              {TIPOS_MANUAL.filter(t=>t!=="ajuste").map((t) => (
                 <SelectItem key={t} value={t}>
                   {TIPO_LABEL[t]}
                 </SelectItem>

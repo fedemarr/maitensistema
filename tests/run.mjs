@@ -1,4 +1,4 @@
-﻿import { spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import path from "node:path";
 const cli = path.resolve("node_modules/tsx/dist/cli.mjs");
 (async () => {
@@ -29,6 +29,7 @@ const cli = path.resolve("node_modules/tsx/dist/cli.mjs");
       "proveedores",
       "conciliacion",
       "pdf",
+      "stock",
     ]) {
       await new Promise((resolve, reject) => {
         const test = spawn(

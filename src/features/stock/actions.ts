@@ -1,107 +1,223 @@
 "use server";
 
-import { eq, sql } from "drizzle-orm";
-
+import { eq } from "drizzle-orm";
+import { revalidatePath } from "next/cache";
+import { z } from "zod";
 import { db } from "@/db";
 import {
-  movimientoItemLotes,
-  movimientoItems,
-  movimientos,
+  auditoria,
+  configuracionStock,
+  lotes,
+  motivosAjuste,
   productos,
 } from "@/db/schema";
-import { registrarAuditoria } from "@/lib/audit";
 import { requireRole } from "@/lib/auth";
+import {
+  configuracionInput,
+  fechaStock,
+  type ConteoInput,
+  type LineasInput,
+} from "./schema";
+import {
+  iniciarConteo,
+  guardarConteo,
+  confirmarConteo,
+  descartarConteo,
+} from "./operaciones";
+import { consistenciaStock, historialStock } from "./queries";
 
-export type DiferenciaStock = {
-  producto: string;
-  lote: string;
-  materializado: number;
-  segunMovimientos: number;
-  diferencia: number;
-};
-
-/**
- * Chequeo de salud: compara el stock por lote materializado (`stock_lotes`)
- * contra la suma de los movimientos por lote. La carga inicial de stock se
- * considera baseline; las diferencias que reporta son drift del materializado.
- */
-export async function verificarStock() {
-  const user = await requireRole(["admin"]);
-
-  const movs = await db
-    .select({
-      productoId: movimientoItems.productoId,
-      loteId: movimientoItemLotes.loteId,
-      delta: sql<number>`
-        sum(${movimientoItemLotes.cantidad} * case
-          when ${movimientos.tipo} in ('produccion', 'devolucion_consignacion') then 1
-          else -1
-        end)
-      `,
-    })
-    .from(movimientoItemLotes)
-    .innerJoin(
-      movimientoItems,
-      eq(movimientoItemLotes.itemId, movimientoItems.id),
-    )
-    .innerJoin(movimientos, eq(movimientoItems.movimientoId, movimientos.id))
-    .groupBy(movimientoItems.productoId, movimientoItemLotes.loteId);
-
-  const deltaMap = new Map(
-    movs.map((m) => [`${m.productoId}:${m.loteId}`, Number(m.delta)]),
-  );
-
-  const materializado = await db.query.stockLotes.findMany({
-    with: {
-      producto: { columns: { nombre: true } },
-      lote: { columns: { nombre: true } },
-    },
-  });
-
-  const diferencias: DiferenciaStock[] = [];
-  for (const s of materializado) {
-    const segun = deltaMap.get(`${s.productoId}:${s.loteId}`) ?? 0;
-    // Sin movimientos, `segun` es 0 y el materializado es la carga inicial:
-    // solo reportamos si HAY movimientos y no cuadran.
-    if (segun !== 0 && segun !== s.unidadesEnDeposito) {
-      diferencias.push({
-        producto: s.producto.nombre,
-        lote: s.lote.nombre,
-        materializado: s.unidadesEnDeposito,
-        segunMovimientos: segun,
-        diferencia: segun - s.unidadesEnDeposito,
-      });
-    }
-  }
-
-  await registrarAuditoria({
-    actorId: user.id,
-    accion: "crear",
-    entidad: "verificacion-stock",
-    datos: { revisados: materializado.length, diferencias: diferencias.length },
-  });
-
-  return {
-    ok: true as const,
-    revisados: materializado.length,
-    diferencias,
-  };
+export async function cargarConteo(id:string){
+  const u=await requireRole(["admin","ventas"]);
+  const c=(await historialStock()).find(c=>c.id===z.uuid().parse(id));
+  if(!c||c.estado!=="BORRADOR"||(c.usuarioId!==u.id&&u.rol!=="admin"))throw Error("No se puede abrir este conteo.");
+  return c;
 }
 
-/** Ajusta el stock mínimo de un producto (spec §3.4: editable acá). */
-export async function setStockMinimo(id: string, minimo: number) {
-  const user = await requireRole(["admin", "ventas"]);
-  const min = Math.max(0, Math.trunc(minimo));
-  await db
-    .update(productos)
-    .set({ stockMinimo: min })
-    .where(eq(productos.id, id));
-  await registrarAuditoria({
-    actorId: user.id,
-    accion: "editar",
-    entidad: "producto",
-    entidadId: id,
-    datos: { stockMinimo: min },
-  });
-  return { ok: true as const };
+function refrescar() {
+  for (const p of [
+    "/stock",
+    "/",
+    "/movimientos",
+    "/consignaciones",
+    "/finanzas",
+    "/finanzas/resultados",
+  ])
+    revalidatePath(p);
+}
+async function ejecutar(
+  fn: (actor: string, admin: boolean) => Promise<unknown>,
+  soloAdmin = false,
+) {
+  const u = await requireRole(soloAdmin ? ["admin"] : ["admin", "ventas"]);
+  try {
+    const data = await fn(u.id, u.rol === "admin");
+    refrescar();
+    return { ok: true as const, data };
+  } catch (e) {
+    return {
+      ok: false as const,
+      error:
+        e instanceof z.ZodError
+          ? e.issues[0]?.message
+          : e instanceof Error
+            ? e.message
+            : "No se pudo guardar.",
+    };
+  }
+}
+export async function nuevoConteo(d: ConteoInput) {
+  return ejecutar((actor) => iniciarConteo(d, actor), d.tipo === "APERTURA");
+}
+export async function guardarBorrador(id: string, d: LineasInput) {
+  return ejecutar((a, admin) => guardarConteo(z.uuid().parse(id), d, a, admin));
+}
+export async function confirmar(id: string) {
+  return ejecutar((a, admin) => confirmarConteo(z.uuid().parse(id), a, admin));
+}
+export async function descartar(id: string) {
+  return ejecutar((a, admin) => descartarConteo(z.uuid().parse(id), a, admin));
+}
+export async function guardarConfiguracion(
+  d: z.infer<typeof configuracionInput>,
+  prods: { id: string; minimo: number; vida: number | null }[],
+) {
+  return ejecutar(async (actor) => {
+    const c = configuracionInput.parse(d),
+      ps = z
+        .array(
+          z.object({
+            id: z.uuid(),
+            minimo: z.number().int().min(0).max(100000000),
+            vida: z.number().int().min(1).max(1200).nullable(),
+          }),
+        )
+        .parse(prods);
+    await db.transaction(async (tx) => {
+      await tx
+        .insert(configuracionStock)
+        .values({ id: 1, ...c })
+        .onConflictDoUpdate({ target: configuracionStock.id, set: c });
+      for (const p of ps)
+        await tx
+          .update(productos)
+          .set({ stockMinimo: p.minimo, vidaUtilMeses: p.vida })
+          .where(eq(productos.id, p.id));
+      await tx
+        .insert(auditoria)
+        .values({
+          actorId: actor,
+          accion: "editar",
+          entidad: "configuracion-stock",
+          datos: JSON.stringify({ c, ps }),
+        });
+    });
+  }, true);
+}
+export async function corregirFechas(d: {
+  id: string;
+  elaboracion: string;
+  vencimiento: string;
+  motivo: string;
+}) {
+  return ejecutar(async (actor) => {
+    const p = z
+      .object({
+        id: z.uuid(),
+        elaboracion: fechaStock,
+        vencimiento: fechaStock,
+        motivo: z.string().trim().min(3).max(2000),
+      })
+      .refine(
+        (v) => v.vencimiento >= v.elaboracion,
+        "El vencimiento no puede ser anterior a la elaboración.",
+      )
+      .parse(d);
+    await db.transaction(async (tx) => {
+      const [antes] = await tx
+        .select()
+        .from(lotes)
+        .where(eq(lotes.id, p.id))
+        .for("update");
+      if (!antes) throw Error("Lote no encontrado.");
+      await tx
+        .update(lotes)
+        .set({
+          fechaElaboracion: p.elaboracion,
+          fechaVencimiento: p.vencimiento,
+          vencimientoOrigen: "EDITADO",
+          vencimientoMotivo: p.motivo,
+        })
+        .where(eq(lotes.id, p.id));
+      await tx
+        .insert(auditoria)
+        .values({
+          actorId: actor,
+          accion: "editar",
+          entidad: "lote",
+          entidadId: p.id,
+          datos: JSON.stringify({ antes, despues: p }),
+        });
+    });
+  }, true);
+}
+export async function guardarMotivo(d: {
+  id?: string;
+  nombre: string;
+  activo: boolean;
+  tratamiento: string;
+}) {
+  return ejecutar(async (actor) => {
+    const p = z
+      .object({
+        id: z.uuid().optional(),
+        nombre: z.string().trim().min(3).max(100),
+        activo: z.boolean(),
+        tratamiento: z.enum(["FALTANTE_SOBRANTE", "BAJA", "APERTURA"]),
+      })
+      .parse(d);
+    if (/muestra|tester|regalo/i.test(p.nombre))
+      throw Error("Muestras, testers y regalos se registran en Movimientos.");
+    await db.transaction(async (tx) => {
+      if (p.id) {
+        const [antes] = await tx
+          .select()
+          .from(motivosAjuste)
+          .where(eq(motivosAjuste.id, p.id));
+        if (!antes) throw Error("Motivo inexistente.");
+        if (antes.nombre === "Vencido" || antes.tratamiento === "APERTURA")
+          throw Error("Este motivo del sistema no se modifica.");
+        await tx
+          .update(motivosAjuste)
+          .set({ nombre: p.nombre, activo: p.activo })
+          .where(eq(motivosAjuste.id, p.id));
+      } else {
+        if (p.tratamiento === "APERTURA")
+          throw Error("Usá la apertura del sistema.");
+        await tx.insert(motivosAjuste).values(p);
+      }
+      await tx
+        .insert(auditoria)
+        .values({
+          actorId: actor,
+          accion: "editar",
+          entidad: "motivo-ajuste",
+          datos: JSON.stringify(p),
+        });
+    });
+  }, true);
+}
+export async function verificarStock() {
+  await requireRole(["admin"]);
+  const filas = await consistenciaStock();
+  return {
+    ok: true as const,
+    revisados: filas.length,
+    diferencias: filas.filter((f) => f.diferencia !== 0),
+  };
+}
+export async function setStockMinimo() {
+  return {
+    ok: false as const,
+    error: "El mínimo se configura en Stock → Configuración.",
+  };
 }

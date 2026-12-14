@@ -1,5 +1,9 @@
 "use server";
 
+import { configuracionStock } from "@/db/schema";
+import { sumarMeses,hoyStock } from "@/features/stock/schema";
+import { bloquearStock } from "@/features/stock/fefo";
+
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { after } from "next/server";
@@ -56,7 +60,9 @@ function syncTiendanubeLuego() {
 /** Wrapper server-action de la query de cierre (para usar desde el cliente). */
 export async function getOrdenCierre(id: string) {
   await requireRole(["admin", "ventas"]);
-  return getOrdenParaCerrar(id);
+  const o = await getOrdenParaCerrar(id);
+  const [cfg] = await db.select().from(configuracionStock);
+  return o?{...o,elaboracionOrigen:cfg?.elaboracionOrigen??"CIERRE_ORDEN"}:null;
 }
 
 export type ActionResult =
@@ -132,7 +138,7 @@ export async function planificarOrden(
     if (!loteId && data.nuevoLoteNombre) {
       const [l] = await tx
         .insert(lotes)
-        .values({ nombre: data.nuevoLoteNombre, fecha: data.fechaPrevista })
+        .values({ nombre: data.nuevoLoteNombre, fecha: data.fechaPrevista, productoId:data.productoId })
         .returning({ id: lotes.id });
       loteId = l.id;
     }
@@ -205,12 +211,21 @@ export async function cerrarOrden(
     return { ok: false, error: "La orden ya está cerrada o anulada." };
   }
 
+  const [cfgStock] = await db.select().from(configuracionStock);
+  const [prodStock] = await db.select().from(productos).where(eq(productos.id,orden.productoId));
+  if(!prodStock?.vidaUtilMeses) return {ok:false,error:"Configurá la vida útil del producto en Stock antes de cerrar la orden."};
+  if(cfgStock?.elaboracionOrigen === "FABRICA" && !data.fechaElaboracion) return {ok:false,error:"Ingresá la fecha de elaboración informada por la fábrica."};
+  const elaboracion = data.fechaElaboracion ?? hoyStock();
+  if(elaboracion > hoyStock()) return {ok:false,error:"La elaboración no puede ser futura."};
   const consumoPorInsumo = new Map(
     data.consumos.map((c) => [c.insumoId, c.consumoReal]),
   );
 
   const result = await db.transaction(async (tx) => {
-    const hoy = new Date().toISOString().slice(0, 10);
+    await bloquearStock(tx);
+    const hoy = hoyStock();
+    const [loteStock] = await tx.select().from(lotes).where(eq(lotes.id,orden.loteId)).for("update");
+    if(!loteStock.fechaVencimiento) await tx.update(lotes).set({fechaElaboracion:elaboracion,fechaVencimiento:sumarMeses(elaboracion,prodStock.vidaUtilMeses!),vencimientoOrigen:"CALCULADO"}).where(eq(lotes.id,orden.loteId));
     let costoMp = 0;
     let desvioMp = 0;
 

@@ -1,4 +1,6 @@
-﻿"use client";
+"use client";
+
+import { Fecha } from "@/components/gestion/fecha";
 import Link from "next/link";
 import { useState, useTransition } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -413,7 +415,7 @@ export function TesoreriaPanel({
             <Grid
               rows={vista === "cobranzas" ? d.ventas : d.compras}
               columns={[
-                { title: "Fecha", value: (r) => r.fecha },
+                { title: "Fecha", value: (r) => r.fecha, render:r=><Fecha value={r.fecha}/> },
                 {
                   title: vista === "cobranzas" ? "Cliente" : "Proveedor",
                   value: (r) => r.nombre,
@@ -468,7 +470,7 @@ export function TesoreriaPanel({
             <Grid
               rows={d.comprobantes}
               columns={[
-                { title: "Fecha", value: (r) => r.fechaEmision },
+                { title: "Fecha", value: (r) => r.fechaEmision, render:r=><Fecha value={r.fechaEmision}/> },
                 { title: "Proveedor", value: (r) => lbl(r.proveedorId) },
                 { title: "Comprobante", value: (r) => `${r.tipo} ${r.numero}` },
                 { title: "Devengado", value: (r) => r.periodoDevengado },
@@ -555,7 +557,7 @@ export function TesoreriaPanel({
                   title: "Número",
                   value: (r) => etiquetaDocumento(r.tipo, r.numero),
                 },
-                { title: "Fecha", value: (r) => r.fecha },
+                { title: "Fecha", value: (r) => r.fecha, render:r=><Fecha value={r.fecha}/> },
                 { title: "Tercero", value: (r) => lbl(r.terceroId) },
                 {
                   title: "Total",

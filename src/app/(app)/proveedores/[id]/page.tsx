@@ -1,4 +1,5 @@
-﻿import Link from "next/link";
+import { etiquetaIva } from "@/lib/iva";
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { eq, desc } from "drizzle-orm";
 import { db } from "@/db";
@@ -45,7 +46,7 @@ export default async function Page({
           </h1>
           <p className="mt-2 text-sm text-muted-foreground">
             {r?.nombre || "Sin concepto habitual"} ·{" "}
-            {p.condicionIva.replaceAll("_", " ")} · {p.plazoDias} días ·{" "}
+            {etiquetaIva(p.condicionIva)} · {p.plazoDias} días ·{" "}
             {p.activo ? "Activo" : "Inactivo"}
           </p>
         </div>
@@ -151,7 +152,7 @@ export default async function Page({
             <tbody>
               {comprobantes.map((c) => (
                 <tr key={c.id} className="border-t">
-                  <td className="p-2">{c.fechaEmision}</td>
+                  <td className="p-2">{fmtDate(c.fechaEmision)}</td>
                   <td className="p-2">
                     {c.tipo} {c.numero}
                   </td>
@@ -160,7 +161,7 @@ export default async function Page({
                   <td className="p-2">
                     {fmtMoney(Number(c.total) - Number(c.pagado))}
                   </td>
-                  <td className="p-2">{c.vencimiento}</td>
+                  <td className="p-2">{fmtDate(c.vencimiento)}</td>
                   <td className="p-2">
                     {c.estado === "anulado" ? "Anulado" : c.estadoPago}
                   </td>

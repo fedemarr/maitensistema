@@ -28,6 +28,7 @@ export type PlanificarInput = z.infer<typeof planificarInput>;
 
 export const cerrarOrdenInput = z.object({
   ordenId: z.uuid(),
+  fechaElaboracion: z.iso.date().optional(),
   unidadesObtenidas: z.coerce.number().int("Entero.").positive("Mayor a 0."),
   fabricacionCobrada: z.coerce.number().min(0, "No puede ser negativo."),
   consumos: z

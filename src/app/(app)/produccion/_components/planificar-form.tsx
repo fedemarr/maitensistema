@@ -60,7 +60,9 @@ export function PlanificarForm({
   preciosFab,
   minimos,
   fabPorLote,
+  productoInicial,
 }: {
+  productoInicial?:string;
   terminados: Terminado[];
   lotes: Lote[];
   recetas: Record<string, LineaPlan[]>;
@@ -72,8 +74,8 @@ export function PlanificarForm({
   fabPorLote: Record<string, number>;
 }) {
   const router = useRouter();
-  const [productoId, setProductoId] = useState(terminados[0]?.id ?? "");
-  const [loteSel, setLoteSel] = useState(lotes[lotes.length - 1]?.id ?? "");
+  const [productoId, setProductoId] = useState(terminados.find(p=>p.id===productoInicial)?.id??terminados[0]?.id??"");
+  const [loteSel, setLoteSel] = useState(NUEVO_LOTE);
   const [nuevoLote, setNuevoLote] = useState("");
   const [cantidad, setCantidad] = useState("400");
   const [fecha, setFecha] = useState(hoy());

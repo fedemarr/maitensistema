@@ -1,4 +1,7 @@
-﻿"use client";
+"use client";
+import { etiquetaIva,pastillaIva } from "@/lib/iva";
+
+import { Fecha } from "@/components/gestion/fecha";
 import Link from "next/link";
 import { useState } from "react";
 import { Input } from "@/components/ui/input";
@@ -52,7 +55,8 @@ export function ProveedoresList({
           { title: "Concepto", value: (r) => r.concepto ?? "Completar" },
           {
             title: "Cond. IVA",
-            value: (r) => r.condicionIva.replaceAll("_", " "),
+            value: (r) => etiquetaIva(r.condicionIva),
+            render: r => <span className="rounded-full bg-muted px-2 py-1 text-xs font-semibold">{pastillaIva(r.condicionIva,true)}</span>,
           },
           {
             title: "Contacto",
@@ -81,7 +85,7 @@ export function ProveedoresList({
               </span>
             ),
           },
-          { title: "Próx. venc.", value: (r) => r.proximo ?? "—" },
+          { title: "Próx. venc.", value: (r) => r.proximo ?? "—", render:r=><Fecha value={r.proximo}/> },
           { title: "Estado", value: (r) => (r.activo ? "Activo" : "Inactivo") },
         ]}
       />

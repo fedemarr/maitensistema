@@ -3,7 +3,7 @@ import "server-only";
 import { eq, sql } from "drizzle-orm";
 
 import { db } from "@/db";
-import { integraciones, productos, stockLotes } from "@/db/schema";
+import { integraciones, productos, stockLotes,lotes,configuracionStock } from "@/db/schema";
 import { getProductos, setVariantStock } from "./api";
 import { credencialesTN, PROVEEDOR } from "./queries";
 
@@ -17,14 +17,16 @@ export async function sincronizarStock(): Promise<{
   if (!cred) throw new Error("Integración no conectada.");
 
   // Stock en depósito por producto terminado online.
+  const [cfgStock] = await db.select().from(configuracionStock);
   const locales = await db
     .select({
       id: productos.id,
       sku: productos.sku,
-      deposito: sql<number>`coalesce(sum(${stockLotes.unidadesEnDeposito}), 0)`,
+      deposito: sql<number>`coalesce(sum(case when ${cfgStock?.vencidoBloquea??true} and ${lotes.fechaVencimiento} < (now() at time zone 'America/Argentina/Buenos_Aires')::date then 0 else ${stockLotes.unidadesEnDeposito} end), 0)`,
     })
     .from(productos)
     .leftJoin(stockLotes, eq(stockLotes.productoId, productos.id))
+    .leftJoin(lotes,eq(lotes.id,stockLotes.loteId))
     .where(sql`${productos.esInsumo} = false and ${productos.online} = true`)
     .groupBy(productos.id, productos.sku);
   const stockPorSku = new Map(

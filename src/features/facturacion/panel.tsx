@@ -1,4 +1,7 @@
-﻿"use client";
+"use client";
+import { etiquetaIva } from "@/lib/iva";
+
+import { Fecha } from "@/components/gestion/fecha";
 import Link from "next/link";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
@@ -222,14 +225,14 @@ export function FacturacionPanel({
                       key={f.id}
                       className={`border-t ${f.comprobanteAsociadoId ? "bg-muted/30" : ""}`}
                     >
-                      <td className="p-3">{v.Fecha}</td>
+                      <td className="p-3">{<Fecha value={v.Fecha}/>}</td>
                       <td className="p-3">
                         <span>
                           {f.comprobanteAsociadoId ? "↳ " : ""}
                           {c?.nombreFantasia || c?.razonSocial || "—"}
                         </span>
                         <small className="block text-muted-foreground">
-                          {c?.condicionIva?.replaceAll("_", " ")}
+                          {etiquetaIva(c?.condicionIva)}
                         </small>
                         {f.movimientoId && (
                           <Link

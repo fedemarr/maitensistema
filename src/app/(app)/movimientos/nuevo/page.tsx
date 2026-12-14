@@ -1,3 +1,6 @@
+import { db } from "@/db";
+import { conteosStock } from "@/db/schema";
+import { eq } from "drizzle-orm";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 
@@ -31,6 +34,7 @@ export default async function NuevoMovimientoPage({
   if (!puedeEscribir(user.rol)) redirect("/movimientos");
 
   const sp = await searchParams;
+  const abiertos=await db.select({id:conteosStock.id}).from(conteosStock).where(eq(conteosStock.estado,"BORRADOR")).limit(1);
   const [productos, clientes, lotes, precios, original] = await Promise.all([
     listProductosVenta(),
     listClientesActivos(),
@@ -58,6 +62,7 @@ export default async function NuevoMovimientoPage({
           </p>
         ) : null}
       </div>
+      {abiertos.length>0&&<p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm">Hay un conteo en curso. Este movimiento puede cambiar el stock que se está contando. <Link href="/stock?tab=historial" className="underline">Ver conteo</Link></p>}
       <MovimientoForm
         productos={productos}
         clientes={clientes}

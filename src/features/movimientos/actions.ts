@@ -1,5 +1,6 @@
 "use server";
 
+
 import { and, asc, eq, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { after } from "next/server";
@@ -32,7 +33,10 @@ import { generarAsientoMovimiento } from "@/features/finanzas/lib/posting";
 import { asientoLineas, asientos } from "@/db/schema";
 import { registrarAuditoria } from "@/lib/audit";
 import { requireRole } from "@/lib/auth";
-import { round2, tomarFifo } from "@/lib/stock";
+import { round2 } from "@/lib/stock";
+import { tomarFefo, bloquearStock } from "@/features/stock/fefo";
+import { configuracionStock, lotes } from "@/db/schema";
+import { hoyStock } from "@/features/stock/schema";
 import {
   movimientoInput,
   reglaDe,
@@ -76,6 +80,7 @@ async function transaccion<
 >(fn: (tx: Tx) => Promise<T>): Promise<T> {
   try {
     return await db.transaction(async (tx) => {
+    await bloquearStock(tx);
       await tx.execute(sql`select pg_advisory_xact_lock(72411910)`);
       const r = await fn(tx);
       if (!r.ok) throw new Rollback(r as { ok: false; error: string });
@@ -140,6 +145,7 @@ export async function crearMovimientoComo(
     };
   }
   const data = parsed.data;
+  if (String(data.tipo) === "ajuste") return { ok:false, error:"Los ajustes se hacen contando desde Stock." };
   const regla = reglaDe(data.tipo);
 
   if (
@@ -199,6 +205,7 @@ export async function crearMovimientoComo(
   }
 
   const result = await transaccion(async (tx) => {
+    await bloquearStock(tx);
     // Cliente (alta rápida).
     let clienteId = data.clienteId;
     if (!clienteId && data.nuevoCliente) {
@@ -254,19 +261,7 @@ export async function crearMovimientoComo(
         regla.deposito === "resta" ||
         (regla.deposito === "ajuste" && it.cantidad < 0)
       ) {
-        const disp = await tx.query.stockLotes.findMany({
-          where: eq(stockLotes.productoId, it.productoId),
-          with: { lote: { columns: { fecha: true } } },
-        });
-        disp.sort((a, b) => a.lote.fecha.localeCompare(b.lote.fecha));
-
-        const { tomas, faltante } = tomarFifo(
-          disp.map((d) => ({
-            loteId: d.loteId,
-            unidades: d.unidadesEnDeposito,
-          })),
-          abs,
-        );
+        const { tomas, faltante } = await tomarFefo(tx, it.productoId, abs);
         if (faltante > 0) {
           return {
             ok: false as const,
@@ -348,11 +343,16 @@ export async function crearMovimientoComo(
             ),
           )
           .orderBy(asc(consignaciones.fecha));
+        const [cfgStock] = await tx.select().from(configuracionStock);
+        const fechasLotes = await tx.select().from(lotes);
+        abiertas.sort((a,b) => (fechasLotes.find(l=>l.id===a.loteId)?.fechaVencimiento??"9999").localeCompare(fechasLotes.find(l=>l.id===b.loteId)?.fechaVencimiento??"9999"));
         let restante = abs;
         for (const c of abiertas) {
           if (restante <= 0) break;
           const pend = c.entregadas - c.vendidas - c.devueltas;
           if (pend <= 0) continue;
+          const venc = fechasLotes.find(l=>l.id===c.loteId)?.fechaVencimiento;
+          if(regla.consig === "vender" && cfgStock?.vencidoBloquea && venc && venc < hoyStock()) continue;
           const toma = Math.min(pend, restante);
           if (!consignacionRef) consignacionRef = c.id;
           if (regla.consig === "vender") {
@@ -675,6 +675,7 @@ export async function anularMovimiento(id: string): Promise<ActionResult> {
     where: eq(movimientos.id, id),
   });
   if (!mov) return { ok: false, error: "No encontré el movimiento." };
+  if(mov.tipo === "ajuste" || mov.conteoId) return {ok:false,error:"Este movimiento se corrige con otro conteo en Stock."};
   if (mov.tipo === "produccion") {
     return {
       ok: false,
@@ -697,6 +698,7 @@ export async function anularMovimiento(id: string): Promise<ActionResult> {
   }
 
   const result = await transaccion(async (tx) => {
+    await bloquearStock(tx);
     const rev = await reversarEfectos(tx, id, mov.tipo as TipoManual);
     if (!rev.ok) return rev;
     await tx
@@ -752,6 +754,7 @@ export async function editarMovimiento(
     where: eq(movimientos.id, id),
   });
   if (!mov) return { ok: false, error: "No encontré el movimiento." };
+  if(mov.tipo === "ajuste" || mov.conteoId) return {ok:false,error:"Este movimiento se corrige con otro conteo en Stock."};
   if (mov.tipo === "produccion") {
     return {
       ok: false,
@@ -770,6 +773,7 @@ export async function editarMovimiento(
     };
   }
 
+  if(String(input.tipo) === "ajuste")return {ok:false,error:"Los ajustes se hacen contando desde Stock."};
   const oldTipo = mov.tipo as TipoManual;
   if (
     !EDITABLES_CON_RECALCULO.has(oldTipo) ||
@@ -826,6 +830,7 @@ export async function editarMovimiento(
   };
 
   const result = await transaccion(async (tx) => {
+    await bloquearStock(tx);
     const rev = await reversarEfectos(tx, id, oldTipo);
     if (!rev.ok) return rev;
 
@@ -865,18 +870,7 @@ export async function editarMovimiento(
         regla.deposito === "resta" ||
         (regla.deposito === "ajuste" && it.cantidad < 0)
       ) {
-        const disp = await tx.query.stockLotes.findMany({
-          where: eq(stockLotes.productoId, it.productoId),
-          with: { lote: { columns: { fecha: true } } },
-        });
-        disp.sort((a, b) => a.lote.fecha.localeCompare(b.lote.fecha));
-        const { tomas, faltante } = tomarFifo(
-          disp.map((d) => ({
-            loteId: d.loteId,
-            unidades: d.unidadesEnDeposito,
-          })),
-          abs,
-        );
+        const { tomas, faltante } = await tomarFefo(tx, it.productoId, abs);
         if (faltante > 0) {
           return {
             ok: false as const,
@@ -1030,6 +1024,7 @@ export async function editarCamposLibres(
     where: eq(movimientos.id, id),
   });
   if (!mov) return { ok: false, error: "No encontré el movimiento." };
+  if(mov.tipo === "ajuste" || mov.conteoId) return {ok:false,error:"Este movimiento se corrige con otro conteo en Stock."};
   if (mov.estado === "anulado")
     return { ok: false, error: "Este movimiento está anulado." };
 
@@ -1067,11 +1062,15 @@ export async function reasignarLote(
   nuevoLoteId: string,
 ): Promise<ActionResult> {
   const user = await requireRole(["admin"]);
-
+  const [cfg] = await db.select().from(configuracionStock);
+  const [destino] = await db.select().from(lotes).where(eq(lotes.id,nuevoLoteId));
+  if(cfg?.vencidoBloquea && destino?.fechaVencimiento && destino.fechaVencimiento < hoyStock()) return {ok:false,error:"El lote está vencido."};
   const item = await db.query.movimientoItems.findFirst({
     where: eq(movimientoItems.id, itemId),
   });
   if (!item) return { ok: false, error: "No encontré el ítem." };
+  const origenItem = await db.query.movimientos.findFirst({where:eq(movimientos.id,item.movimientoId)});
+  if(origenItem?.tipo === "ajuste" || origenItem?.conteoId)return {ok:false,error:"Un ajuste no se reasigna; registrá otro conteo."};
 
   const tomas = await db
     .select({
@@ -1093,6 +1092,7 @@ export async function reasignarLote(
 
   try {
     await db.transaction(async (tx) => {
+    await bloquearStock(tx);
       await tx
         .update(stockLotes)
         .set({
@@ -1169,6 +1169,7 @@ export async function eliminarMovimiento(id: string): Promise<ActionResult> {
     where: eq(movimientos.id, id),
   });
   if (!mov) return { ok: false, error: "No encontré el movimiento." };
+  if(mov.tipo === "ajuste" || mov.conteoId) return {ok:false,error:"Este movimiento se corrige con otro conteo en Stock."};
   if (mov.tipo === "produccion") {
     return {
       ok: false,

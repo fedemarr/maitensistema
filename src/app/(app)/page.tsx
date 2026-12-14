@@ -1,3 +1,5 @@
+import { AlertasStock } from "@/features/stock/alertas";
+import { listStockProductos } from "@/features/stock/queries";
 import Link from "next/link";
 
 import { Button } from "@/components/ui/button";
@@ -21,7 +23,7 @@ const MESES = [
 export default async function DashboardPage() {
   const user = await requireUser();
   const editable = puedeEscribir(user.rol);
-  const r = await resumenInicio();
+  const [r,stock] = await Promise.all([resumenInicio(),listStockProductos()]);
 
   const ahora = new Date();
   const mesLabel = `${MESES[ahora.getMonth()]} ${ahora.getFullYear()}`;
@@ -86,6 +88,7 @@ export default async function DashboardPage() {
         </p>
       </div>
 
+      <AlertasStock productos={stock}/>
       <div className="grid gap-3 sm:grid-cols-2">
         {tarjetas.map((t) => (
           <Link key={t.k} href={t.href} className="group">
