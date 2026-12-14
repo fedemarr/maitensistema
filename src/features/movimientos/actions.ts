@@ -1,14 +1,13 @@
 "use server";
 
 
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { after } from "next/server";
 
 import { db } from "@/db";
 import {
   ccMovimientos,
-  clientes,
   consignaciones,
   movimientoItemLotes,
   movimientoItems,
@@ -16,19 +15,9 @@ import {
   productos,
   stockLotes,
 } from "@/db/schema";
-import { pdfSubido } from "@/features/afip/actions";
-import {
-  clienteDeMovimiento,
-  guardarExterna,
-  validarExterna,
-} from "@/features/afip/lib/estado";
 import { facturaDeMovimiento } from "@/features/afip/queries";
 import { completarPrecio, renglonNeto } from "@/features/afip/importes";
-import {
-  estadoInicial,
-  llevaFacturacion,
-  numeroComprobante,
-} from "@/features/afip/schema";
+import { llevaFacturacion } from "@/features/afip/schema";
 import { generarAsientoMovimiento } from "@/features/finanzas/lib/posting";
 import { asientoLineas, asientos } from "@/db/schema";
 import { registrarAuditoria } from "@/lib/audit";
@@ -38,13 +27,20 @@ import { tomarFefo, bloquearStock } from "@/features/stock/fefo";
 import { configuracionStock, lotes } from "@/db/schema";
 import { hoyStock } from "@/features/stock/schema";
 import {
-  movimientoInput,
   reglaDe,
   TIPO_LABEL,
   type MovimientoInput,
   type Regla,
   type TipoManual,
 } from "./schema";
+import { transaccion, type Tx } from "./lib/tx";
+import {
+  crearMovimientoComo,
+  revalidar,
+  type ActionResult,
+} from "./lib/crear";
+
+export type { ActionResult };
 
 /** Tipos que solo tocan depósito (sin consignación) — los únicos editables
  * con recálculo por ahora (adenda v1.3 §2.1, alcance acotado). */
@@ -62,55 +58,6 @@ const EDITABLES_CON_RECALCULO = new Set<TipoManual>([
   "ajuste",
 ]);
 
-type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
-
-/**
- * `db.transaction` que hace ROLLBACK cuando el callback devuelve `{ ok: false }`.
- * Antes, un error a mitad de camino (p. ej. stock insuficiente en el 2.º ítem)
- * devolvía ok:false pero la transacción confirmaba lo que ya había escrito
- * (cabecera del movimiento, stock del 1.er ítem).
- */
-class Rollback extends Error {
-  constructor(readonly resultado: { ok: false; error: string }) {
-    super(resultado.error);
-  }
-}
-async function transaccion<
-  T extends { ok: true } | { ok: false; error: string },
->(fn: (tx: Tx) => Promise<T>): Promise<T> {
-  try {
-    return await db.transaction(async (tx) => {
-    await bloquearStock(tx);
-      await tx.execute(sql`select pg_advisory_xact_lock(72411910)`);
-      const r = await fn(tx);
-      if (!r.ok) throw new Rollback(r as { ok: false; error: string });
-      return r;
-    });
-  } catch (e) {
-    if (e instanceof Rollback) return e.resultado as T;
-    throw e;
-  }
-}
-
-export type ActionResult =
-  { ok: true; id: string } | { ok: false; error: string };
-
-const revalidar = () => {
-  revalidatePath("/movimientos");
-  revalidatePath("/stock");
-  revalidatePath("/consignaciones");
-  revalidatePath("/clientes");
-  revalidatePath("/reportes");
-  revalidatePath("/finanzas");
-  revalidatePath("/");
-};
-
-function sumarDias(fechaISO: string, dias: number) {
-  const d = new Date(`${fechaISO}T00:00:00`);
-  d.setDate(d.getDate() + dias);
-  return d.toISOString().slice(0, 10);
-}
-
 export async function crearMovimiento(
   input: MovimientoInput,
 ): Promise<ActionResult> {
@@ -125,403 +72,6 @@ export async function crearMovimiento(
     });
   }
   return res;
-}
-
-/**
- * Núcleo de creación de movimiento SIN control de permisos. Lo usa la acción
- * `crearMovimiento` (con el usuario) y el webhook de Tiendanube (con actor
- * nulo y `meta.origen = "tiendanube"`).
- */
-export async function crearMovimientoComo(
-  input: MovimientoInput,
-  actorId: string | null,
-  meta: { origen?: string; origenExterno?: string | null } = {},
-): Promise<ActionResult> {
-  const parsed = movimientoInput.safeParse(input);
-  if (!parsed.success) {
-    return {
-      ok: false,
-      error: parsed.error.issues[0]?.message ?? "Datos inválidos.",
-    };
-  }
-  const data = parsed.data;
-  if (String(data.tipo) === "ajuste") return { ok:false, error:"Los ajustes se hacen contando desde Stock." };
-  const regla = reglaDe(data.tipo);
-
-  if (
-    regla.tercero === "cliente_req" &&
-    !data.clienteId &&
-    !data.nuevoCliente
-  ) {
-    return {
-      ok: false,
-      error: llevaFacturacion(data.tipo)
-        ? 'Una venta necesita cliente. Si no está identificado, elegí "Consumidor final".'
-        : "Este tipo de movimiento requiere un cliente.",
-    };
-  }
-  const comprobante = llevaFacturacion(data.tipo)
-    ? (data.comprobante ?? "sistema")
-    : null;
-  if (comprobante === "externa" && !data.externa) {
-    return {
-      ok: false,
-      error:
-        "Cargá los datos de la factura de ARCA (tipo, punto de venta, número y fecha).",
-    };
-  }
-  if (
-    comprobante === "externa" &&
-    data.externa?.pdfPath &&
-    !(await pdfSubido(data.externa.pdfPath))
-  ) {
-    return {
-      ok: false,
-      error: "No se encontró el PDF subido. Probá adjuntarlo de nuevo.",
-    };
-  }
-  if (regla.pideMedioPago && !data.medioPago) {
-    return { ok: false, error: "La venta requiere un medio de pago." };
-  }
-  if (regla.tercero === "ninguno" && (data.clienteId || data.nuevoCliente)) {
-    return { ok: false, error: "Este tipo de movimiento no lleva cliente." };
-  }
-  if (data.tipo === "ajuste") {
-    const haySuma = data.items.some((i) => i.cantidad > 0);
-    if (haySuma && !data.loteId) {
-      return {
-        ok: false,
-        error: "Un ajuste que suma stock necesita indicar el lote.",
-      };
-    }
-  }
-  for (const it of data.items) {
-    if (data.tipo === "ajuste") {
-      if (it.cantidad === 0)
-        return { ok: false, error: "La cantidad del ajuste no puede ser 0." };
-    } else if (it.cantidad <= 0) {
-      return { ok: false, error: "Las cantidades deben ser mayores a 0." };
-    }
-  }
-
-  const result = await transaccion(async (tx) => {
-    await bloquearStock(tx);
-    // Cliente (alta rápida).
-    let clienteId = data.clienteId;
-    if (!clienteId && data.nuevoCliente) {
-      const [c] = await tx
-        .insert(clientes)
-        .values({
-          razonSocial: data.nuevoCliente.nombre,
-          tipo: data.nuevoCliente.tipo,
-          notas: "Alta rápida desde Movimientos: completar los datos fiscales.",
-          creadoPor: actorId,
-          modificadoPor: actorId,
-        })
-        .returning({ id: clientes.id });
-      clienteId = c.id;
-    }
-
-    const [mov] = await tx
-      .insert(movimientos)
-      .values({
-        fecha: data.fecha,
-        tipo: data.tipo,
-        clienteId: clienteId ?? null,
-        medioPago: regla.pideMedioPago ? (data.medioPago ?? null) : null,
-        origen: meta.origen ?? "manual",
-        origenExterno: meta.origenExterno ?? null,
-        observaciones: data.observaciones,
-        // Adenda v1.5: toda venta nace con estado (Tienda Nube incluida: pendiente).
-        estadoFacturacion: comprobante ? estadoInicial(comprobante) : null,
-        estadoCobro: data.medioPago === "efectivo" ? "cobrada" : "pendiente",
-        facturacionPor: comprobante ? actorId : null,
-        facturacionEn: comprobante ? new Date() : null,
-        creadoPor: actorId,
-      })
-      .returning({ id: movimientos.id });
-
-    let totalCredito = 0;
-
-    for (const it of data.items) {
-      const prod = await tx.query.productos.findFirst({
-        where: eq(productos.id, it.productoId),
-        columns: { ppp: true, nombre: true, esInsumo: true },
-      });
-      if (!prod || prod.esInsumo) {
-        return { ok: false as const, error: "Ítem con producto inválido." };
-      }
-      const ppp = Number(prod.ppp);
-      const abs = Math.abs(it.cantidad);
-      const tomasLote: { loteId: string; cantidad: number }[] = [];
-      let consignacionRef: string | null = null;
-
-      // ── Efecto sobre el depósito (stock_lotes) ──
-      if (
-        regla.deposito === "resta" ||
-        (regla.deposito === "ajuste" && it.cantidad < 0)
-      ) {
-        const { tomas, faltante } = await tomarFefo(tx, it.productoId, abs);
-        if (faltante > 0) {
-          return {
-            ok: false as const,
-            error: `Stock insuficiente en depósito de "${prod.nombre}" (faltan ${faltante}).`,
-          };
-        }
-        for (const t of tomas) {
-          await tx
-            .update(stockLotes)
-            .set({
-              unidadesEnDeposito: sql`${stockLotes.unidadesEnDeposito} - ${t.cantidad}`,
-            })
-            .where(
-              and(
-                eq(stockLotes.productoId, it.productoId),
-                eq(stockLotes.loteId, t.loteId),
-              ),
-            );
-          tomasLote.push(t);
-        }
-      } else if (regla.deposito === "ajuste" && it.cantidad > 0) {
-        const existe = await tx
-          .select({ u: stockLotes.unidadesEnDeposito })
-          .from(stockLotes)
-          .where(
-            and(
-              eq(stockLotes.productoId, it.productoId),
-              eq(stockLotes.loteId, data.loteId!),
-            ),
-          )
-          .limit(1);
-        if (existe.length) {
-          await tx
-            .update(stockLotes)
-            .set({
-              unidadesEnDeposito: sql`${stockLotes.unidadesEnDeposito} + ${abs}`,
-            })
-            .where(
-              and(
-                eq(stockLotes.productoId, it.productoId),
-                eq(stockLotes.loteId, data.loteId!),
-              ),
-            );
-        } else {
-          await tx.insert(stockLotes).values({
-            productoId: it.productoId,
-            loteId: data.loteId!,
-            unidadesEnDeposito: abs,
-          });
-        }
-        tomasLote.push({ loteId: data.loteId!, cantidad: abs });
-      }
-
-      // ── Consignaciones ──
-      if (regla.consig === "entregar" && clienteId) {
-        // Una consignación por lote entregado, vence a 60 días.
-        for (const t of tomasLote) {
-          await tx.insert(consignaciones).values({
-            fecha: data.fecha,
-            vence: sumarDias(data.fecha, 60),
-            clienteId,
-            productoId: it.productoId,
-            loteId: t.loteId,
-            entregadas: t.cantidad,
-            movimientoOrigenId: mov.id,
-          });
-        }
-      } else if (
-        (regla.consig === "vender" || regla.consig === "devolver") &&
-        clienteId
-      ) {
-        const abiertas = await tx
-          .select()
-          .from(consignaciones)
-          .where(
-            and(
-              eq(consignaciones.clienteId, clienteId),
-              eq(consignaciones.productoId, it.productoId),
-            ),
-          )
-          .orderBy(asc(consignaciones.fecha));
-        const [cfgStock] = await tx.select().from(configuracionStock);
-        const fechasLotes = await tx.select().from(lotes);
-        abiertas.sort((a,b) => (fechasLotes.find(l=>l.id===a.loteId)?.fechaVencimiento??"9999").localeCompare(fechasLotes.find(l=>l.id===b.loteId)?.fechaVencimiento??"9999"));
-        let restante = abs;
-        for (const c of abiertas) {
-          if (restante <= 0) break;
-          const pend = c.entregadas - c.vendidas - c.devueltas;
-          if (pend <= 0) continue;
-          const venc = fechasLotes.find(l=>l.id===c.loteId)?.fechaVencimiento;
-          if(regla.consig === "vender" && cfgStock?.vencidoBloquea && venc && venc < hoyStock()) continue;
-          const toma = Math.min(pend, restante);
-          if (!consignacionRef) consignacionRef = c.id;
-          if (regla.consig === "vender") {
-            await tx
-              .update(consignaciones)
-              .set({ vendidas: sql`${consignaciones.vendidas} + ${toma}` })
-              .where(eq(consignaciones.id, c.id));
-          } else {
-            await tx
-              .update(consignaciones)
-              .set({ devueltas: sql`${consignaciones.devueltas} + ${toma}` })
-              .where(eq(consignaciones.id, c.id));
-            // Devolución: vuelve al depósito, al lote de la consignación.
-            const existe = await tx
-              .select({ u: stockLotes.unidadesEnDeposito })
-              .from(stockLotes)
-              .where(
-                and(
-                  eq(stockLotes.productoId, it.productoId),
-                  eq(stockLotes.loteId, c.loteId),
-                ),
-              )
-              .limit(1);
-            if (existe.length) {
-              await tx
-                .update(stockLotes)
-                .set({
-                  unidadesEnDeposito: sql`${stockLotes.unidadesEnDeposito} + ${toma}`,
-                })
-                .where(
-                  and(
-                    eq(stockLotes.productoId, it.productoId),
-                    eq(stockLotes.loteId, c.loteId),
-                  ),
-                );
-            } else {
-              await tx.insert(stockLotes).values({
-                productoId: it.productoId,
-                loteId: c.loteId,
-                unidadesEnDeposito: toma,
-              });
-            }
-          }
-          tomasLote.push({ loteId: c.loteId, cantidad: toma });
-          restante -= toma;
-        }
-        if (restante > 0) {
-          return {
-            ok: false as const,
-            error: `El cliente no tiene ${abs} u. pendientes de "${prod.nombre}" en consignación.`,
-          };
-        }
-      }
-
-      // ── Ingreso y costo del ítem (todo sin IVA, spec v1.2 §1.5) ──
-      // Adenda v1.7: el precio tipeado (bruto o neto) manda; se guardan los dos.
-      const p = completarPrecio({
-        precioNeto: it.precioNeto,
-        precioBruto: it.precioBruto,
-        ancla: it.precioAncla,
-      });
-      const ing =
-        regla.impacto === "ingreso" ? renglonNeto({ cantidad: abs, ...p }) : 0;
-      if (regla.pidePrecio && data.medioPago !== "efectivo") {
-        totalCredito += ing;
-      }
-      let costo = 0;
-      if (regla.generaCosto) {
-        if (
-          regla.deposito === "resta" ||
-          regla.consig === "vender" ||
-          (regla.deposito === "ajuste" && it.cantidad < 0) ||
-          regla.impacto === "co_branding"
-        ) {
-          costo = round2(abs * ppp);
-        }
-      }
-
-      const [item] = await tx
-        .insert(movimientoItems)
-        .values({
-          movimientoId: mov.id,
-          productoId: it.productoId,
-          cantidad: it.cantidad,
-          precioNeto: regla.pidePrecio ? String(p.precioNeto) : null,
-          precioBruto: regla.pidePrecio ? String(p.precioBruto) : null,
-          precioAncla: p.ancla,
-          ingresoNeto: String(ing),
-          costo: String(costo),
-          consignacionId: consignacionRef,
-        })
-        .returning({ id: movimientoItems.id });
-
-      for (const t of tomasLote) {
-        await tx.insert(movimientoItemLotes).values({
-          itemId: item.id,
-          loteId: t.loteId,
-          cantidad: t.cantidad,
-        });
-      }
-    }
-
-    // Venta a crédito: queda en la cuenta corriente del cliente.
-    if (totalCredito > 0 && clienteId) {
-      await tx.insert(ccMovimientos).values({
-        entidadTipo: "cliente",
-        entidadId: clienteId,
-        fecha: data.fecha,
-        concepto: `${TIPO_LABEL[data.tipo]} a crédito`,
-        debe: String(round2(totalCredito)),
-        haber: "0",
-        origen: "venta_credito",
-        medioPago: "credito",
-        movimientoId: mov.id,
-        creadoPor: actorId,
-      });
-    }
-
-    // Factura externa cargada en el alta (§3.3): mismas validaciones que desde la lista.
-    if (comprobante === "externa" && data.externa) {
-      const cli = await clienteDeMovimiento(tx, mov.id);
-      const v = await validarExterna(tx, mov.id, data.externa, cli);
-      if (v.errores.length)
-        return { ok: false as const, error: v.errores.join(" ") };
-      await guardarExterna(
-        tx,
-        mov.id,
-        data.externa,
-        actorId,
-        data.externa.pdfPath ?? null,
-      );
-    }
-
-    // Asiento contable de partida doble (lee el estado: sin comprobante → sin IVA débito).
-    await generarAsientoMovimiento(tx, mov.id, actorId);
-
-    return { ok: true as const, id: mov.id, clienteId };
-  });
-
-  if (!result.ok) return result;
-
-  await registrarAuditoria({
-    actorId,
-    accion: "crear",
-    entidad: "movimiento",
-    entidadId: result.id,
-    datos: {
-      tipo: data.tipo,
-      items: data.items.length,
-      ...(comprobante
-        ? {
-            estadoFacturacion: estadoInicial(comprobante),
-            ...(comprobante === "externa" && data.externa
-              ? {
-                  comprobante: numeroComprobante(
-                    data.externa.tipoComprobante,
-                    Number(data.externa.puntoVenta),
-                    Number(data.externa.numero),
-                  ),
-                }
-              : {}),
-          }
-        : {}),
-    },
-  });
-
-  revalidar();
-  if (result.clienteId) revalidatePath(`/clientes/${result.clienteId}`);
-  return { ok: true, id: result.id };
 }
 
 /**
@@ -967,20 +517,9 @@ export async function editarMovimiento(
       }
     }
 
-    if (totalCredito > 0 && input.clienteId) {
-      await tx.insert(ccMovimientos).values({
-        entidadTipo: "cliente",
-        entidadId: input.clienteId,
-        fecha: input.fecha,
-        concepto: `${TIPO_LABEL[input.tipo]} a crédito (editado)`,
-        debe: String(round2(totalCredito)),
-        haber: "0",
-        origen: "venta_credito",
-        medioPago: "credito",
-        movimientoId: id,
-        creadoPor: user.id,
-      });
-    }
+    // La CC (venta a crédito) la arma generarAsientoMovimiento: solo si la venta
+    // ya tiene comprobante (adenda v1.12 §4, D-87).
+    void totalCredito;
 
     await generarAsientoMovimiento(tx, id, user.id);
 

@@ -286,7 +286,7 @@ export async function fichaCliente(id: string) {
     consignaciones: cons.map((x) => ({
       id: x.id,
       fecha: x.fecha,
-      vence: x.vence,
+      vence: x.rendirAntesDe,
       producto: x.producto.nombre,
       lote: x.lote.nombre,
       entregadas: x.entregadas,

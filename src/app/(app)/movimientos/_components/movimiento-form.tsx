@@ -108,6 +108,8 @@ export function MovimientoForm({
   pre,
   copiarDe,
   puntoVentaSistema,
+  consignado = [],
+  plazoConsignacion = 30,
 }: {
   productos: Prod[];
   clientes: Cli[];
@@ -122,6 +124,10 @@ export function MovimientoForm({
   /** Prefill completo desde un movimiento con NC total ("cargar corregido"). */
   copiarDe?: CopiarDe;
   puntoVentaSistema: number;
+  /** Pendiente consignado por cliente y producto (D-92: venta/devolución de consignación acotadas). */
+  consignado?: { clienteId: string; productoId: string; pendientes: number }[];
+  /** Plazo por defecto para rendir (adenda v1.12 §5). */
+  plazoConsignacion?: number;
 }) {
   const router = useRouter();
   const listaId = useId();
@@ -137,6 +143,7 @@ export function MovimientoForm({
   const consumidorFinal = clientes.find((c) => c.razonSocial === CONSUMIDOR_FINAL || c.nombre === CONSUMIDOR_FINAL);
 
   const [fecha, setFecha] = useState(new Date().toISOString().slice(0, 10));
+  const [rendirAntesDe, setRendirAntesDe] = useState("");
   const clienteInicial = copiarDe?.clienteId || pre?.clienteId || (esVenta ? (consumidorFinal?.id ?? "") : "");
   const [clienteId, setClienteId] = useState(clienteInicial);
   const [clienteTexto, setClienteTexto] = useState(clientes.find((c) => c.id === clienteInicial)?.nombre ?? "");
@@ -262,6 +269,26 @@ export function MovimientoForm({
         .filter((x, i, arr) => x && arr.findIndex((y) => y?.p.id === x.p.id) === i)
     : [];
 
+  // D-92: venta/devolución de consignación acotadas a lo consignado a ese cliente.
+  const esDeConsig = regla.consig === "vender" || regla.consig === "devolver";
+  const consigCli = esDeConsig && cli ? consignado.filter((c) => c.clienteId === cli.id) : null;
+  const pendienteDe = (productoId: string) =>
+    consigCli?.filter((c) => c.productoId === productoId).reduce((a, c) => a + c.pendientes, 0) ?? 0;
+  const excedidosConsig = consigCli
+    ? [...new Set(items.map((i) => i.productoId))]
+        .map((pid) => ({
+          p: prodById.get(pid),
+          pendiente: pendienteDe(pid),
+          pedido: items.filter((x) => x.productoId === pid).reduce((a, x) => a + Math.abs(Number(x.cantidad) || 0), 0),
+        }))
+        .filter((x) => x.p && x.pedido > x.pendiente)
+    : [];
+  const plazoSugerido = (() => {
+    const d = new Date(`${fecha || new Date().toISOString().slice(0, 10)}T12:00:00Z`);
+    d.setUTCDate(d.getUTCDate() + plazoConsignacion);
+    return d.toISOString().slice(0, 10);
+  })();
+
   const condIva = (cli?.condicionIva ?? "consumidor_final") as CondicionIva;
   const tipoFact = tipoFacturaEsperado(cli?.condicionIva);
   const riSinDomicilio = cli?.condicionIva === "responsable_inscripto" && !cli.tieneDomicilio;
@@ -306,6 +333,11 @@ export function MovimientoForm({
     if (!items.length || items.some((it) => tipo !== "ajuste" && !(Number(it.cantidad) > 0)))
       e.push("Cada ítem necesita cantidad mayor a 0.");
     for (const f of faltantes) if (f) e.push(`Stock insuficiente de ${f.p.nombre}: quedan ${fmtNumber(f.p.stock ?? 0)} u.`);
+    if (consigCli && !consigCli.length) e.push(`${cli?.nombre ?? "El cliente"} no tiene mercadería en consignación.`);
+    for (const x of excedidosConsig)
+      e.push(`${x.p!.nombre}: ${cli?.nombre ?? "el cliente"} tiene ${x.pendiente} u consignadas y cargaste ${x.pedido}.`);
+    if (regla.consig === "entregar" && rendirAntesDe && rendirAntesDe < fecha)
+      e.push("El plazo para rendir no puede ser anterior a la entrega.");
     if (esVenta && comprobante === "externa") {
       e.push(...erroresLocales(externa));
       if (Number(externa.puntoVenta) === puntoVentaSistema)
@@ -349,6 +381,7 @@ export function MovimientoForm({
     const res = await crearMovimiento({
       tipo,
       fecha,
+      rendirAntesDe: regla.consig === "entregar" ? rendirAntesDe || plazoSugerido : "",
       clienteId: usarNuevo ? "__new__" : clienteId || "",
       nuevoCliente:
         usarNuevo && nuevoNombre.trim()
@@ -403,7 +436,9 @@ export function MovimientoForm({
     router.refresh();
   }
 
-  const prodItems = productos.map((p) => ({ label: p.nombre, value: p.id }));
+  const prodItems = productos
+    .filter((p) => !consigCli || consigCli.some((c) => c.productoId === p.id))
+    .map((p) => ({ label: p.nombre, value: p.id }));
 
   return (
     <form onSubmit={onSubmit} className="space-y-5">
@@ -596,6 +631,25 @@ export function MovimientoForm({
         </div>
       ) : null}
 
+      {regla.consig === "entregar" ? (
+        <div className="grid max-w-xs gap-1.5">
+          <Label className="text-xs">Rendir antes de ({plazoConsignacion} días por defecto)</Label>
+          <Input
+            type="date"
+            value={rendirAntesDe || plazoSugerido}
+            onChange={(e) => setRendirAntesDe(e.target.value)}
+          />
+          <p className="text-xs text-muted-foreground">Al guardar se genera el remito (lo ves en Consignaciones).</p>
+        </div>
+      ) : null}
+
+      {consigCli && !consigCli.length ? (
+        <p className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+          ⚠️ {cli?.nombre} no tiene mercadería en consignación. Para rendir una visita completa usá{" "}
+          <b>Consignaciones → Rendir</b>.
+        </p>
+      ) : null}
+
       {tipo === "ajuste" ? (
         <div className="grid max-w-xs gap-1.5">
           <Label className="text-xs">Lote (para ajustes que suman stock)</Label>
@@ -744,7 +798,7 @@ export function MovimientoForm({
           )}
         >
           <span>Producto</span>
-          <span className="text-right">Stock disp.</span>
+          <span className="text-right">{consigCli ? "Consignado" : "Stock disp."}</span>
           <span>Cantidad</span>
           {regla.pidePrecio ? (
             <>
@@ -760,7 +814,9 @@ export function MovimientoForm({
           const pedido = items
             .filter((x) => x.productoId === it.productoId)
             .reduce((a, x) => a + Math.abs(Number(x.cantidad) || 0), 0);
-          const sinStock = restaDeposito && p?.stock != null && pedido > p.stock;
+          const sinStock = consigCli
+            ? pedido > pendienteDe(it.productoId)
+            : restaDeposito && p?.stock != null && pedido > p.stock;
           const ip: ItemPrecio = {
             cantidad: Math.abs(Number(it.cantidad) || 0),
             precioNeto: Number(it.precio) || 0,
@@ -808,9 +864,13 @@ export function MovimientoForm({
                   "text-right text-xs tabular-nums",
                   sinStock ? "font-semibold text-destructive" : "text-muted-foreground",
                 )}
-                title={restaDeposito ? "Stock en depósito" : "No baja del depósito"}
+                title={consigCli ? "Pendiente en el cliente" : restaDeposito ? "Stock en depósito" : "No baja del depósito"}
               >
-                {restaDeposito && p?.stock != null ? `${fmtNumber(p.stock)} u` : "—"}
+                {consigCli
+                  ? `${fmtNumber(pendienteDe(it.productoId))} u`
+                  : restaDeposito && p?.stock != null
+                    ? `${fmtNumber(p.stock)} u`
+                    : "—"}
               </span>
               <Input
                 type="number"

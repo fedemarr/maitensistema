@@ -7,15 +7,21 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { saldosClave } from "@/features/finanzas/queries";
+import {
+  saldosClave,
+  ventasPendientesDeFacturar,
+} from "@/features/finanzas/queries";
 import { requireUser } from "@/lib/auth";
-import { fmtMoney } from "@/lib/format";
+import { fmtMoney, fmtNumber } from "@/lib/format";
 
 export const metadata = { title: "Finanzas — Maitén" };
 
 export default async function FinanzasPage() {
   await requireUser();
-  const s = await saldosClave();
+  const [s, pend] = await Promise.all([
+    saldosClave(),
+    ventasPendientesDeFacturar(),
+  ]);
 
   const tiles = [
     { label: "Caja", saldo: s.caja?.saldo ?? 0 },
@@ -68,9 +74,22 @@ export default async function FinanzasPage() {
         <h1 className="text-2xl font-semibold">Finanzas</h1>
         <p className="text-sm text-muted-foreground">
           Contabilidad de partida doble: cada venta, compra, producción, cobro y
-          pago genera su asiento al confirmarse.
+          pago genera su asiento al confirmarse. Las ventas se asientan cuando
+          tienen comprobante (factura o &quot;sin comprobante&quot;).
         </p>
       </div>
+
+      {pend.ventas > 0 && (
+        <Link
+          href="/movimientos"
+          className="block rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900 hover:bg-amber-100 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200"
+        >
+          ⚠️ <b>Ventas pendientes de facturar:</b> {pend.ventas} venta
+          {pend.ventas === 1 ? "" : "s"} · {fmtNumber(pend.unidades)} u ·{" "}
+          {fmtMoney(pend.costo)} a PPP · {fmtMoney(pend.neto)} neto. Todavía no
+          tienen asiento ni deuda: se registran al emitir el comprobante.
+        </Link>
+      )}
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {tiles.map((t) => (

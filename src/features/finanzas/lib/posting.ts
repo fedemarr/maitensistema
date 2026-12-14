@@ -163,11 +163,28 @@ export async function generarAsientoMovimiento(
       precioBruto: movimientoItems.precioBruto,
       precioAncla: movimientoItems.precioAncla,
       costo: movimientoItems.costo,
+      apto: movimientoItems.apto,
       ppp: productos.ppp,
     })
     .from(movimientoItems)
     .innerJoin(productos, eq(productos.id, movimientoItems.productoId))
     .where(eq(movimientoItems.movimientoId, movimientoId));
+
+  // Adenda v1.12 §4 (D-87): hasta que no hay comprobante no hay deuda ni asiento.
+  // La venta pendiente ya movió stock (físico) y está en la cola de facturación;
+  // el asiento y la deuda nacen al facturar, cargar la externa o marcar sin
+  // comprobante (reasentarVenta).
+  if (regla.impacto === "ingreso" && mov.estadoFacturacion === "pendiente") {
+    await tx
+      .delete(ccMovimientos)
+      .where(
+        and(
+          eq(ccMovimientos.movimientoId, movimientoId),
+          eq(ccMovimientos.origen, "venta_credito"),
+        ),
+      );
+    return null;
+  }
 
   let costoTotal = 0;
   for (const it of items) {
@@ -249,15 +266,35 @@ export async function generarAsientoMovimiento(
     const totalConIva = redondear(totalNeto + iva);
     const cuentaCobro =
       mov.medioPago === "efectivo" ? CUENTAS.caja : CUENTAS.deudoresPorVentas;
-    await tx
-      .update(ccMovimientos)
-      .set({ debe: String(totalConIva) })
+    // La deuda en la cuenta corriente nace con el comprobante (D-87).
+    const [ccVenta] = await tx
+      .select({ id: ccMovimientos.id })
+      .from(ccMovimientos)
       .where(
         and(
           eq(ccMovimientos.movimientoId, movimientoId),
           eq(ccMovimientos.origen, "venta_credito"),
         ),
-      );
+      )
+      .limit(1);
+    if (ccVenta)
+      await tx
+        .update(ccMovimientos)
+        .set({ debe: String(totalConIva) })
+        .where(eq(ccMovimientos.id, ccVenta.id));
+    else if (mov.medioPago !== "efectivo" && mov.clienteId && totalConIva > 0)
+      await tx.insert(ccMovimientos).values({
+        entidadTipo: "cliente",
+        entidadId: mov.clienteId,
+        fecha: mov.fecha,
+        concepto: `${TIPO_LABEL[tipo]} a crédito`,
+        debe: String(totalConIva),
+        haber: "0",
+        origen: "venta_credito",
+        medioPago: "credito",
+        movimientoId,
+        creadoPor: creadorId,
+      });
     return insertarAsiento(tx, {
       ...base,
       lineas: [
@@ -309,14 +346,34 @@ export async function generarAsientoMovimiento(
       });
     }
     if (regla.consig === "devolver") {
+      // Adenda v1.12 (D-88): lo apto vuelve a depósito; lo no apto es baja (5.1.8).
+      let apto = 0;
+      let noApto = 0;
+      for (const it of items) {
+        const c = Number(it.costo) || Math.abs(it.cantidad) * Number(it.ppp);
+        if (it.apto === false) noApto += c;
+        else apto += c;
+      }
+      apto = redondear(apto);
+      noApto = redondear(noApto);
       return insertarAsiento(tx, {
         ...base,
         lineas: [
-          { codigo: CUENTAS.mercaderia, debe: costoTotal, haber: 0 },
+          ...(apto ? [{ codigo: CUENTAS.mercaderia, debe: apto, haber: 0 }] : []),
+          ...(noApto
+            ? [
+                {
+                  codigo: CUENTAS.faltantesInventario,
+                  debe: noApto,
+                  haber: 0,
+                  concepto: "Devolución no apta (roto / vencido)",
+                },
+              ]
+            : []),
           {
             codigo: CUENTAS.mercaderiaConsignacion,
             debe: 0,
-            haber: costoTotal,
+            haber: redondear(apto + noApto),
           },
         ],
       });

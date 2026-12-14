@@ -3,7 +3,13 @@ import "server-only";
 import { and, desc, eq, sql } from "drizzle-orm";
 
 import { db } from "@/db";
-import { asientoLineas, asientos, planCuentas } from "@/db/schema";
+import {
+  asientoLineas,
+  asientos,
+  movimientoItems,
+  movimientos,
+  planCuentas,
+} from "@/db/schema";
 import { CUENTAS, TIPO_CUENTA } from "./schema";
 
 /* ── Plan de cuentas con saldos ────────────────────────────── */
@@ -229,5 +235,34 @@ export async function getAsiento(id: string) {
     totalDebe,
     totalHaber,
     balanced: Math.abs(totalDebe - totalHaber) < 0.005,
+  };
+}
+
+/**
+ * Ventas que todavía no tienen comprobante (adenda v1.12 §4, D-87): no generan
+ * deuda ni asiento hasta facturarlas, así que la mercadería sigue en el activo.
+ */
+export async function ventasPendientesDeFacturar() {
+  const [r] = await db
+    .select({
+      ventas: sql<number>`count(distinct ${movimientos.id})::int`,
+      unidades: sql<number>`coalesce(sum(abs(${movimientoItems.cantidad})), 0)::int`,
+      costo: sql<string>`coalesce(sum(${movimientoItems.costo}), 0)`,
+      neto: sql<string>`coalesce(sum(${movimientoItems.ingresoNeto}), 0)`,
+    })
+    .from(movimientos)
+    .innerJoin(movimientoItems, eq(movimientoItems.movimientoId, movimientos.id))
+    .where(
+      and(
+        sql`${movimientos.tipo} in ('venta', 'venta_consignacion')`,
+        eq(movimientos.estadoFacturacion, "pendiente"),
+        eq(movimientos.estado, "vigente"),
+      ),
+    );
+  return {
+    ventas: r?.ventas ?? 0,
+    unidades: r?.unidades ?? 0,
+    costo: Number(r?.costo ?? 0),
+    neto: Number(r?.neto ?? 0),
   };
 }

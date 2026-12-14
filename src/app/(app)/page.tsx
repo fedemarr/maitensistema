@@ -1,4 +1,5 @@
 import { AlertasStock } from "@/features/stock/alertas";
+import { alertasConsignacion } from "@/features/consignaciones/queries";
 import { listStockProductos } from "@/features/stock/queries";
 import Link from "next/link";
 
@@ -11,7 +12,7 @@ import {
 } from "@/components/ui/card";
 import { resumenInicio } from "@/features/dashboard/queries";
 import { puedeEscribir, requireUser } from "@/lib/auth";
-import { fmtMoney, fmtNumber } from "@/lib/format";
+import { fmtDate, fmtMoney, fmtNumber } from "@/lib/format";
 
 export const metadata = { title: "Inicio — Maitén" };
 
@@ -23,7 +24,11 @@ const MESES = [
 export default async function DashboardPage() {
   const user = await requireUser();
   const editable = puedeEscribir(user.rol);
-  const [r,stock] = await Promise.all([resumenInicio(),listStockProductos()]);
+  const [r, stock, consig] = await Promise.all([
+    resumenInicio(),
+    listStockProductos(),
+    alertasConsignacion(),
+  ]);
 
   const ahora = new Date();
   const mesLabel = `${MESES[ahora.getMonth()]} ${ahora.getFullYear()}`;
@@ -89,6 +94,39 @@ export default async function DashboardPage() {
       </div>
 
       <AlertasStock productos={stock}/>
+      {consig.vencidos.length > 0 && (
+        <Link
+          href="/consignaciones"
+          className="block rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-900 hover:bg-red-100 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200"
+        >
+          ⛔ <b>Consignaciones para rendir (plazo vencido):</b>{" "}
+          {consig.vencidos
+            .map((v) => `${v.cliente} (desde el ${fmtDate(v.desde)})`)
+            .join(" · ")}
+          .
+        </Link>
+      )}
+      {consig.pronto > 0 && (
+        <Link
+          href="/consignaciones"
+          className="block rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900 hover:bg-amber-100 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200"
+        >
+          ⚠️ <b>{consig.pronto} cliente{consig.pronto === 1 ? "" : "s"}</b> con
+          consignación para rendir en los próximos {consig.avisoDias} días.
+        </Link>
+      )}
+      {consig.lotes.length > 0 && (
+        <Link
+          href="/consignaciones"
+          className="block rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900 hover:bg-amber-100 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200"
+        >
+          ⚠️ <b>Lotes por vencer en clientes:</b>{" "}
+          {consig.lotes
+            .map((l) => `${l.cliente} · ${l.producto} ${l.lote} (${l.unidades} u)`)
+            .join(" · ")}
+          . Conviene retirarlos o venderlos antes.
+        </Link>
+      )}
       <div className="grid gap-3 sm:grid-cols-2">
         {tarjetas.map((t) => (
           <Link key={t.k} href={t.href} className="group">

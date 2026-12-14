@@ -14,6 +14,7 @@ import {
   generarAsientoMovimiento,
   type Tx,
 } from "@/features/finanzas/lib/posting";
+import { imputarCreditoACuenta } from "@/features/tesoreria/lib/a-cuenta";
 import { nombreCliente } from "@/features/clientes/schema";
 import { importesComprobante, type PrecioAncla } from "../importes";
 import {
@@ -246,4 +247,6 @@ export async function reasentarVenta(
     await tx.delete(asientos).where(eq(asientos.id, a.id));
   }
   await generarAsientoMovimiento(tx, movimientoId, actorId);
+  // Adenda v1.12 §4: si el cliente pagó a cuenta antes del comprobante, se imputa solo.
+  await imputarCreditoACuenta(tx, movimientoId, actorId);
 }

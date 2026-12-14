@@ -1,6 +1,6 @@
 import "server-only";
 
-import { and, eq, gte, lte, sql } from "drizzle-orm";
+import { and, eq, gte, lt, lte, sql } from "drizzle-orm";
 
 import { db } from "@/db";
 import {
@@ -44,7 +44,7 @@ export async function resumenInicio(): Promise<ResumenInicio> {
       .from(consignaciones)
       .where(
         and(
-          lte(consignaciones.vence, hoy),
+          lt(consignaciones.rendirAntesDe, hoy),
           sql`${consignaciones.entregadas} - ${consignaciones.vendidas} - ${consignaciones.devueltas} > 0`,
         ),
       ),

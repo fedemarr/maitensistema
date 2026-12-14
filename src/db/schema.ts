@@ -612,6 +612,8 @@ export const movimientos = pgTable("movimientos", {
   estadoCobro: text("estado_cobro").notNull().default("pendiente"),
   tipo: tipoMovimiento("tipo").notNull(),
   conteoId: uuid("conteo_id").references((): AnyPgColumn => conteosStock.id),
+  /** Adenda v1.12: venta / devolución generada por una rendición de consignación. */
+  rendicionId: uuid("rendicion_id").references((): AnyPgColumn => rendicionesConsignacion.id),
   clienteId: uuid("cliente_id").references(() => clientes.id, {
     onDelete: "set null",
   }),
@@ -642,7 +644,9 @@ export const movimientos = pgTable("movimientos", {
 export const consignaciones = pgTable("consignaciones", {
   id: uuid("id").primaryKey().defaultRandom(),
   fecha: date("fecha").notNull().defaultNow(),
-  vence: date("vence").notNull(),
+  /** Adenda v1.12: plazo para rendir (antes "vence"; no confundir con el vencimiento del lote). */
+  rendirAntesDe: date("rendir_antes_de").notNull(),
+  remitoId: uuid("remito_id").references((): AnyPgColumn => remitos.id),
   clienteId: uuid("cliente_id")
     .notNull()
     .references(() => clientes.id, { onDelete: "restrict" }),
@@ -683,6 +687,68 @@ export const movimientoItems = pgTable("movimiento_items", {
   consignacionId: uuid("consignacion_id").references(() => consignaciones.id, {
     onDelete: "set null",
   }),
+  /** Devolución de consignación: true vuelve al depósito; false es baja (no apto, v1.12). */
+  apto: boolean("apto"),
+});
+
+/* ── Consignaciones v1.12: remitos, rendiciones y configuración ── */
+
+export const remitos = pgTable(
+  "remitos",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    puntoVenta: integer("punto_venta").notNull(),
+    numero: integer("numero").notNull(),
+    tipo: text("tipo").notNull().default("X"),
+    fecha: date("fecha").notNull(),
+    clienteId: uuid("cliente_id")
+      .notNull()
+      .references(() => clientes.id, { onDelete: "restrict" }),
+    movimientoId: uuid("movimiento_id").references(() => movimientos.id, { onDelete: "set null" }),
+    rendirAntesDe: date("rendir_antes_de").notNull(),
+    observaciones: text("observaciones"),
+    /** JSON [{producto, sku, lote, vencimiento, cantidad}] congelado al emitir. */
+    lineas: text("lineas").notNull(),
+    enviadoA: text("enviado_a"),
+    enviadoEn: timestamp("enviado_en", { withTimezone: true }),
+    creadoPor: uuid("creado_por").references(() => perfiles.id, { onDelete: "set null" }),
+    ...timestamps,
+  },
+  (t) => [uniqueIndex("remitos_pv_numero").on(t.puntoVenta, t.numero)],
+);
+
+export const rendicionesConsignacion = pgTable("rendiciones_consignacion", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  clienteId: uuid("cliente_id")
+    .notNull()
+    .references(() => clientes.id, { onDelete: "restrict" }),
+  fecha: date("fecha").notNull(),
+  usuarioId: uuid("usuario_id").references(() => perfiles.id, { onDelete: "set null" }),
+  /** "despues" | "efectivo" | "transferencia" */
+  cobro: text("cobro").notNull(),
+  /** "sistema" | "externa" | "sin_comprobante" (sin ventas: null) */
+  comprobante: text("comprobante"),
+  nuevoPlazo: date("nuevo_plazo"),
+  ventaMovimientoId: uuid("venta_movimiento_id").references(() => movimientos.id, { onDelete: "set null" }),
+  devolucionMovimientoId: uuid("devolucion_movimiento_id").references(() => movimientos.id, { onDelete: "set null" }),
+  reciboId: uuid("recibo_id").references((): AnyPgColumn => documentosTesoreria.id, { onDelete: "set null" }),
+  unidadesVendidas: integer("unidades_vendidas").notNull().default(0),
+  unidadesDevueltas: integer("unidades_devueltas").notNull().default(0),
+  noAptas: integer("no_aptas").notNull().default(0),
+  importeTotal: money("importe_total"),
+  /** JSON [{consignacionId, producto, lote, pendienteAntes, vendido, devuelto, apto, precioNeto}] */
+  lineas: text("lineas").notNull(),
+  ...timestamps,
+});
+
+export const configuracionConsignacion = pgTable("configuracion_consignacion", {
+  id: integer("id").primaryKey().default(1),
+  plazoDias: integer("plazo_dias").notNull().default(30),
+  avisoDias: integer("aviso_dias").notNull().default(7),
+  remitoTipo: text("remito_tipo").notNull().default("X"),
+  remitoLeyenda: text("remito_leyenda")
+    .notNull()
+    .default("Mercadería entregada en consignación. No constituye venta. Sujeta a rendición antes del {fecha}."),
 });
 
 export const movimientoItemLotes = pgTable("movimiento_item_lotes", {

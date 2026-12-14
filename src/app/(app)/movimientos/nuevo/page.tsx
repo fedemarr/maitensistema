@@ -5,6 +5,10 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 
 import { puntoVentaSistema } from "@/features/afip/lib/estado";
+import {
+  configConsignacion,
+  consignadoPorClienteProducto,
+} from "@/features/consignaciones/queries";
 import { listLotes } from "@/features/insumos/queries";
 import {
   listClientesActivos,
@@ -35,12 +39,14 @@ export default async function NuevoMovimientoPage({
 
   const sp = await searchParams;
   const abiertos=await db.select({id:conteosStock.id}).from(conteosStock).where(eq(conteosStock.estado,"BORRADOR")).limit(1);
-  const [productos, clientes, lotes, precios, original] = await Promise.all([
+  const [productos, clientes, lotes, precios, original, consignado, cfgConsig] = await Promise.all([
     listProductosVenta(),
     listClientesActivos(),
     listLotes(),
     preciosVigentes(),
     sp.desde ? movimientoDetalle(sp.desde) : Promise.resolve(null),
+    consignadoPorClienteProducto(),
+    configConsignacion(),
   ]);
 
   return (
@@ -69,6 +75,8 @@ export default async function NuevoMovimientoPage({
         lotes={lotes}
         precios={precios}
         puntoVentaSistema={puntoVentaSistema()}
+        consignado={consignado}
+        plazoConsignacion={cfgConsig.plazoDias}
         pre={
           original
             ? undefined

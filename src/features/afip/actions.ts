@@ -29,6 +29,7 @@ import {
   validarExterna,
 } from "./lib/estado";
 import { enviarFacturaPorMail } from "./lib/mailer";
+import { pdfEnBucket } from "./lib/pdf-subido";
 import {
   BUCKET_FACTURAS,
   ESTADO_FACTURACION_LABEL,
@@ -423,9 +424,6 @@ export type EstadoResult =
   | { ok: true }
   | { ok: false; error: string; errores?: string[]; aviso?: string | null };
 
-const pdfPathValido = (p: string) =>
-  /^\d{4}-\d{2}\/[0-9a-f-]{36}\.pdf$/.test(p);
-
 /** URL firmada para subir el PDF de una factura externa directo del navegador (máx. 10 MB). */
 export async function prepararPdfExterna(meta: {
   nombre: string;
@@ -453,12 +451,8 @@ export async function prepararPdfExterna(meta: {
 export async function pdfSubido(
   path: string | null | undefined,
 ): Promise<boolean> {
-  if (!path || !pdfPathValido(path)) return false;
-  const [carpeta, archivo] = path.split("/");
-  const { data } = await createAdminClient()
-    .storage.from(BUCKET_FACTURAS)
-    .list(carpeta, { search: archivo, limit: 1 });
-  return Boolean(data?.some((o) => o.name === archivo));
+  await requireRole(["admin", "ventas"]);
+  return pdfEnBucket(path);
 }
 
 async function estadoActual(movimientoId: string) {

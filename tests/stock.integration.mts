@@ -168,7 +168,7 @@ await db
   .insert(s.consignaciones)
   .values({
     fecha: hoyStock(),
-    vence: hoyStock(),
+    rendirAntesDe: hoyStock(),
     clienteId: cliente.id,
     productoId: p.id,
     loteId: dead.id,

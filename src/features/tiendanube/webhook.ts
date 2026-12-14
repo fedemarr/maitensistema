@@ -11,7 +11,7 @@ import {
   preciosVenta,
   productos,
 } from "@/db/schema";
-import { crearMovimientoComo } from "@/features/movimientos/actions";
+import { crearMovimientoComo } from "@/features/movimientos/lib/crear";
 import { registrarAuditoria } from "@/lib/audit";
 import { round2 } from "@/lib/stock";
 import { getOrder } from "./api";

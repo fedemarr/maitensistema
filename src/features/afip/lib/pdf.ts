@@ -13,7 +13,7 @@ import {
 import type { FacturaCompleta } from "../queries";
 
 /** Datos fijos del emisor (Maitén Pets). No cambian; no hace falta env var. */
-const EMISOR = {
+export const EMISOR = {
   nombreComercial: "MAITEN PETS",
   razonSocial: "MAITEN PETS",
   cuit: "30718696905",

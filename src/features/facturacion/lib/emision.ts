@@ -1,3 +1,4 @@
+import { reasentarVenta } from "@/features/afip/lib/estado";
 import { tomarFefo, bloquearStock } from "@/features/stock/fefo";
 import "server-only";
 import { importesNc } from "../calculos";
@@ -551,7 +552,8 @@ export async function emitirComo(
           stockDevuelto += (Number(mi.costo) * cantidad) / mi.cantidad;
         }
       }
-      // Vinculadas ya tienen el asiento de venta: solo agregar conceptos libres si los hubiera.
+      // Vinculadas: el asiento de la venta nace ahora, con el comprobante (v1.12 §4,
+      // D-87) — reasentarVenta, más abajo, con los importes de esta factura.
       const vinculada = d.tipo === "factura" && d.movimientoId;
       let asientoId: string | null = null;
       if (!vinculada) {
@@ -608,6 +610,7 @@ export async function emitirComo(
             facturacionEn: new Date(),
           })
           .where(eq(movimientos.id, movId));
+      if (vinculada && movId) await reasentarVenta(tx, movId, u.id);
       if (
         d.tipo === "nc" &&
         original &&

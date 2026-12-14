@@ -124,6 +124,10 @@ export const itemMovimientoInput = z.object({
   precioBruto: z.coerce.number().min(0).optional(),
   /** Cuál de los dos tipeó la persona: ese manda y el otro se calcula (D-45). Default: neto. */
   precioAncla: z.enum(PRECIO_ANCLA).optional(),
+  /** Adenda v1.12: venta / devolución sobre una línea de consignación puntual (lote consignado). */
+  consignacionId: z.uuid().optional(),
+  /** Devolución de consignación: false = no apto (roto / vencido) → baja, no vuelve al depósito. */
+  apto: z.boolean().optional(),
 });
 
 /** IVA general (responsable inscripto). El sistema muestra el bruto como referencia. */
@@ -149,6 +153,11 @@ export const movimientoInput = z.object({
     .optional()
     .transform((v) => (v ? v : null)),
   items: z.array(itemMovimientoInput).min(1, "Agregá al menos un ítem."),
+  /** Adenda v1.12 — consignación: plazo para rendir (default: hoy + plazo de Configuración). */
+  rendirAntesDe: z
+    .union([z.string().regex(/^\d{4}-\d{2}-\d{2}$/), z.literal("")])
+    .optional()
+    .transform((v) => (v ? v : null)),
   /** Adenda v1.5 §4 — solo ventas: cómo nace el estado de facturación (default: Facturar desde el sistema → pendiente). */
   comprobante: z.enum(COMPROBANTE_ALTA).optional(),
   /** Datos de la factura externa si comprobante === "externa". */

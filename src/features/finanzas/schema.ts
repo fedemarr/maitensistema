@@ -7,6 +7,8 @@ export const CUENTAS = {
   mercaderia: "1.1.3",
   deudoresPorVentas: "1.1.4",
   mercaderiaConsignacion: "1.1.5",
+  /** Adenda v1.11: faltantes, bajas y devoluciones no aptas. */
+  faltantesInventario: "5.1.8",
   proveedoresAPagar: "2.1.1",
   ivaDebitoFiscal: "2.1.2",
   capitalInicial: "3.1.1",
