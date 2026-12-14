@@ -66,6 +66,10 @@ export type TNOrder = {
   payment_status: string;
   gateway: string | null;
   created_at: string;
+  /** Suma de los productos, antes de descuentos y envío. */
+  subtotal: string;
+  /** Descuento total del pedido (cupón + medio de pago). El envío va aparte. */
+  discount: string | null;
   products: {
     sku: string | null;
     name: string;

@@ -121,10 +121,18 @@ export async function procesarPedido(orderId: number): Promise<Resultado> {
   const subs: Sub[] = [];
   const sinMapear: string[] = [];
 
+  // Descuento del pedido (cupón, medio de pago): se reparte proporcional entre
+  // los renglones para que la venta quede por lo que se cobró. El envío no es
+  // venta de producto y no entra.
+  const subtotal = Number(order.subtotal) || 0;
+  const descuento = Math.min(Math.max(Number(order.discount) || 0, 0), subtotal);
+  const factor = subtotal > 0 ? (subtotal - descuento) / subtotal : 1;
+  const precioCobrado = (price: string) => round2(Number(price) * factor);
+
   for (const l of order.products) {
     const comps = componentesDeCombo(l.sku);
     if (comps) {
-      const netoComboUnit = round2(Number(l.price) / IVA);
+      const netoComboUnit = round2(precioCobrado(l.price) / IVA);
       const netosUnit = repartirCombo(netoComboUnit, comps, retailPorSku);
       comps.forEach((c, i) => {
         const pid = idPorSku.get(c.sku.toLowerCase());
@@ -148,9 +156,9 @@ export async function procesarPedido(orderId: number): Promise<Resultado> {
     subs.push({
       pid,
       cantidad: l.quantity,
-      netoUnit: round2(Number(l.price) / IVA),
+      netoUnit: round2(precioCobrado(l.price) / IVA),
       // Adenda v1.7: el precio de Tienda Nube ya es con IVA → es el ancla.
-      brutoUnit: round2(Number(l.price)),
+      brutoUnit: precioCobrado(l.price),
     });
   }
 
@@ -193,8 +201,8 @@ export async function procesarPedido(orderId: number): Promise<Resultado> {
       medioPago: "tienda_nube",
       loteId: "",
       observaciones: `Tiendanube #${order.number}${
-        sinMapear.length ? ` · ${sinMapear.length} línea(s) sin mapear` : ""
-      }`,
+        descuento > 0 ? ` · descuento ${descuento.toFixed(2).replace(".", ",")}` : ""
+      }${sinMapear.length ? ` · ${sinMapear.length} línea(s) sin mapear` : ""}`,
       items,
     },
     null,
