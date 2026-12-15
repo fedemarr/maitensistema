@@ -112,6 +112,7 @@ const nuevoClienteInput = z.object({
     "distribuidor",
     "marca_aliada",
     "prensa_influencer",
+    "groomer",
   ]),
 });
 
@@ -141,6 +142,11 @@ export const movimientoInput = z.object({
     .optional()
     .transform((v) => (v && v !== "__none__" && v !== "__new__" ? v : null)),
   nuevoCliente: nuevoClienteInput.optional(),
+  /** Adenda v1.13 (D-96): Tester / Presentación a un prospecto del seguimiento. */
+  prospectoId: z
+    .union([z.uuid(), z.literal("")])
+    .optional()
+    .transform((v) => (v ? v : null)),
   medioPago: z.enum(MEDIOS_PAGO).optional().nullable(),
   loteId: z
     .union([z.uuid(), z.literal("")])

@@ -71,7 +71,11 @@ export function ConsignacionesPanel({
   const [q, setQ] = useState("");
   const [abiertos, setAbiertos] = useState<Record<string, boolean>>({});
   const [rindiendo, setRindiendo] = useState<ClienteConsignacion | null>(null);
-  const [entregando, setEntregando] = useState<{ clienteId?: string } | null>(null);
+  // Adenda v1.13: la conversión de un prospecto "fue una consignación" llega con ?entregar=clienteId.
+  const [entregando, setEntregando] = useState<{ clienteId?: string } | null>(() => {
+    const c = params.get("entregar");
+    return c && editable ? { clienteId: c } : null;
+  });
   const [remito, setRemito] = useState<{ id: string; mail: string | null } | null>(null);
 
   const lineas = clientes.flatMap((c) => c.lineas);

@@ -9,6 +9,7 @@ import { z } from "zod";
 import { db } from "@/db";
 import { facturas, movimientos } from "@/db/schema";
 
+import { clienteIncompleto } from "@/features/seguimiento/queries";
 import { registrarAuditoria } from "@/lib/audit";
 import { requireRole } from "@/lib/auth";
 import { round2 } from "@/lib/stock";
@@ -195,6 +196,15 @@ async function controlesPrevios(
     return {
       titulo: "Faltan datos fiscales",
       error: `${mov.clienteNombre ?? "El cliente"} es Responsable Inscripto y la Factura A necesita el domicilio fiscal. Completalo en Clientes (el botón "Traer del padrón" lo hace en un paso) y volvé a facturar.`,
+      clienteId: mov.clienteId,
+    };
+  }
+  // Adenda v1.13 (D-102): un cliente que vino del seguimiento sin documento
+  // queda "Datos incompletos": la venta se carga, la factura espera.
+  if (await clienteIncompleto(mov.clienteId)) {
+    return {
+      titulo: "Faltan datos fiscales",
+      error: `${mov.clienteNombre ?? "El cliente"} tiene "Datos incompletos": falta el CUIT/DNI (o el domicilio fiscal de un Responsable Inscripto). Completalo en Clientes y volvé a facturar.`,
       clienteId: mov.clienteId,
     };
   }

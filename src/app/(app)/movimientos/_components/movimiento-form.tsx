@@ -110,6 +110,7 @@ export function MovimientoForm({
   puntoVentaSistema,
   consignado = [],
   plazoConsignacion = 30,
+  prospectos = [],
 }: {
   productos: Prod[];
   clientes: Cli[];
@@ -120,6 +121,10 @@ export function MovimientoForm({
     clienteId?: string;
     productoId?: string;
     cantidad?: string;
+    /** Adenda v1.13: Tester / Presentación a un prospecto del seguimiento. */
+    prospectoId?: string;
+    /** Conversión "sin factura": la venta nace "No lleva comprobante". */
+    comprobante?: string;
   };
   /** Prefill completo desde un movimiento con NC total ("cargar corregido"). */
   copiarDe?: CopiarDe;
@@ -128,6 +133,8 @@ export function MovimientoForm({
   consignado?: { clienteId: string; productoId: string; pendientes: number }[];
   /** Plazo por defecto para rendir (adenda v1.12 §5). */
   plazoConsignacion?: number;
+  /** Prospectos activos del seguimiento (destino de Tester / Presentación, D-96). */
+  prospectos?: { id: string; nombre: string }[];
 }) {
   const router = useRouter();
   const listaId = useId();
@@ -152,7 +159,13 @@ export function MovimientoForm({
   const [medioPago, setMedioPago] = useState<MedioPago>((copiarDe?.medioPago as MedioPago) || "efectivo");
   const [loteId, setLoteId] = useState("");
   const [obs, setObs] = useState(copiarDe?.observaciones ?? "");
-  const [comprobante, setComprobante] = useState<ComprobanteAlta>("sistema");
+  const [comprobante, setComprobante] = useState<ComprobanteAlta>(
+    pre?.comprobante === "sin_comprobante" ? "sin_comprobante" : "sistema",
+  );
+  const [prospectoId, setProspectoId] = useState(
+    prospectos.some((p) => p.id === pre?.prospectoId) ? pre!.prospectoId! : "",
+  );
+  const vaAProspecto = tipo === "tester" || tipo === "presentacion";
   const [externa, setExterna] = useState<DatosExterna>(() => externaVacia());
   const [confirmaTipo, setConfirmaTipo] = useState(false);
   const [items, setItems] = useState<
@@ -383,6 +396,7 @@ export function MovimientoForm({
       fecha,
       rendirAntesDe: regla.consig === "entregar" ? rendirAntesDe || plazoSugerido : "",
       clienteId: usarNuevo ? "__new__" : clienteId || "",
+      prospectoId: vaAProspecto ? prospectoId : "",
       nuevoCliente:
         usarNuevo && nuevoNombre.trim()
           ? {
@@ -574,6 +588,24 @@ export function MovimientoForm({
                   </Select>
                 </div>
               </>
+            ) : vaAProspecto && prospectos.length ? (
+              <div className="grid gap-1.5">
+                <Label className="text-xs">
+                  Prospecto del seguimiento <span className="font-normal text-muted-foreground">(opcional)</span>
+                </Label>
+                <select
+                  className="h-9 w-full rounded-lg border bg-background px-2 text-sm"
+                  value={prospectoId}
+                  onChange={(e) => setProspectoId(e.target.value)}
+                >
+                  <option value="">— ninguno —</option>
+                  {prospectos.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.nombre}
+                    </option>
+                  ))}
+                </select>
+              </div>
             ) : null}
           </div>
 

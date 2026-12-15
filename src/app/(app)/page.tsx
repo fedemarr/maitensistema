@@ -1,6 +1,8 @@
 import { AlertasStock } from "@/features/stock/alertas";
 import { alertasConsignacion } from "@/features/consignaciones/queries";
 import { alertasTN } from "@/features/tiendanube/queries";
+import { alertasSeguimiento } from "@/features/seguimiento/queries";
+import { TIPO_ACCION_LABEL } from "@/features/seguimiento/schema";
 import { listStockProductos } from "@/features/stock/queries";
 import Link from "next/link";
 
@@ -25,11 +27,12 @@ const MESES = [
 export default async function DashboardPage() {
   const user = await requireUser();
   const editable = puedeEscribir(user.rol);
-  const [r, stock, consig, tn] = await Promise.all([
+  const [r, stock, consig, tn, seg] = await Promise.all([
     resumenInicio(),
     listStockProductos(),
     alertasConsignacion(),
     alertasTN(),
+    alertasSeguimiento(),
   ]);
 
   const ahora = new Date();
@@ -142,6 +145,61 @@ export default async function DashboardPage() {
             .join(" · ")}
           . Conviene retirarlos o venderlos antes.
         </Link>
+      )}
+      {seg.incompletos.length > 0 && (
+        <Link
+          href="/clientes"
+          className="block rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900 hover:bg-amber-100 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200"
+        >
+          ⚠️ <b>
+            {seg.incompletos.length} cliente{seg.incompletos.length === 1 ? "" : "s"} con datos
+            incompletos
+          </b>{" "}
+          (no se les puede facturar todavía): {seg.incompletos.map((c) => c.nombre).join(" · ")}.
+        </Link>
+      )}
+      {(seg.porResponsable.length > 0 || seg.frios.length > 0) && (
+        <Card>
+          <CardHeader className="pb-0">
+            <CardTitle className="text-base">
+              <Link href="/seguimiento?tab=lista&pend=1" className="hover:underline">
+                Seguimiento comercial
+              </Link>
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-2 text-sm">
+            {seg.porResponsable.map((g) => (
+              <div key={g.responsable}>
+                <b>{g.responsable}:</b>{" "}
+                {g.items.map((i, n) => (
+                  <span key={i.prospectoId}>
+                    {n > 0 && " · "}
+                    <Link
+                      href={`/seguimiento?p=${i.prospectoId}`}
+                      className={`hover:underline ${i.vencida ? "font-semibold text-red-700 dark:text-red-400" : "text-amber-700 dark:text-amber-400"}`}
+                    >
+                      {TIPO_ACCION_LABEL[i.tipo]} a {i.prospecto}
+                      {i.vencida ? ` (vencida, ${fmtDate(i.fecha)})` : " (hoy)"}
+                    </Link>
+                  </span>
+                ))}
+              </div>
+            ))}
+            {seg.frios.length > 0 && (
+              <p className="text-muted-foreground">
+                ❄ Fríos (mucho tiempo sin contacto):{" "}
+                {seg.frios.map((p, n) => (
+                  <span key={p.id}>
+                    {n > 0 && " · "}
+                    <Link href={`/seguimiento?p=${p.id}`} className="hover:underline">
+                      {p.nombre}
+                    </Link>
+                  </span>
+                ))}
+              </p>
+            )}
+          </CardContent>
+        </Card>
       )}
       <div className="grid gap-3 sm:grid-cols-2">
         {tarjetas.map((t) => (

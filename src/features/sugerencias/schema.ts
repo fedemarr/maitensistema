@@ -13,6 +13,7 @@ export const TIPO_LABEL: Record<Tipo, string> = {
 
 /** §3.1 */
 export const MODULOS = [
+  "seguimiento",
   "movimientos",
   "produccion",
   "stock",
@@ -32,6 +33,7 @@ export const MODULOS = [
 ] as const;
 export type Modulo = (typeof MODULOS)[number];
 export const MODULO_LABEL: Record<Modulo, string> = {
+  seguimiento: "Seguimiento comercial",
   movimientos: "Movimientos",
   produccion: "Producción",
   stock: "Stock",

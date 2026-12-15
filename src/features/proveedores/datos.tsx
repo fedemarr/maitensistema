@@ -20,6 +20,7 @@ export function DatosProveedor({
           ["CUIT", p.cuit],
           ["Condición IVA", etiquetaIva(p.condicionIva)],
           ["Domicilio", p.domicilio],
+          ["Provincia / localidad", [p.localidad, p.provincia].filter(Boolean).join(", ") || null],
         ]
       : tab === "contacto"
         ? [

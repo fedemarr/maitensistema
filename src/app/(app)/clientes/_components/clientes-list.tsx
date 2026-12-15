@@ -182,6 +182,11 @@ export function ClientesList({ clientes }: { clientes: C[] }) {
                     <Link href={`/clientes/${c.id}`} className="font-semibold hover:underline">
                       {c.nombre}
                     </Link>
+                    {c.incompleto ? (
+                      <span className="ml-1.5 rounded-full bg-amber-100 px-1.5 py-0.5 text-[11px] font-medium text-amber-900 dark:bg-amber-900 dark:text-amber-100">
+                        Datos incompletos
+                      </span>
+                    ) : null}
                     {c.nombreFantasia ? (
                       <p className="text-xs text-muted-foreground">{c.razonSocial}</p>
                     ) : null}

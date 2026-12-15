@@ -16,6 +16,7 @@ import {
   movimientoDetalle,
 } from "@/features/movimientos/queries";
 import { preciosVigentes } from "@/features/precios/queries";
+import { prospectosParaMovimientos } from "@/features/seguimiento/queries";
 import { puedeEscribir, requireUser } from "@/lib/auth";
 
 import { MovimientoForm } from "../_components/movimiento-form";
@@ -30,6 +31,8 @@ export default async function NuevoMovimientoPage({
     cliente?: string;
     producto?: string;
     cantidad?: string;
+    prospecto?: string;
+    comprobante?: string;
     /** Copia los datos de un movimiento con NC total (adenda v1.3 §3). */
     desde?: string;
   }>;
@@ -39,7 +42,7 @@ export default async function NuevoMovimientoPage({
 
   const sp = await searchParams;
   const abiertos=await db.select({id:conteosStock.id}).from(conteosStock).where(eq(conteosStock.estado,"BORRADOR")).limit(1);
-  const [productos, clientes, lotes, precios, original, consignado, cfgConsig] = await Promise.all([
+  const [productos, clientes, lotes, precios, original, consignado, cfgConsig, prospectos] = await Promise.all([
     listProductosVenta(),
     listClientesActivos(),
     listLotes(),
@@ -47,6 +50,7 @@ export default async function NuevoMovimientoPage({
     sp.desde ? movimientoDetalle(sp.desde) : Promise.resolve(null),
     consignadoPorClienteProducto(),
     configConsignacion(),
+    prospectosParaMovimientos(),
   ]);
 
   return (
@@ -77,6 +81,7 @@ export default async function NuevoMovimientoPage({
         puntoVentaSistema={puntoVentaSistema()}
         consignado={consignado}
         plazoConsignacion={cfgConsig.plazoDias}
+        prospectos={prospectos}
         pre={
           original
             ? undefined
@@ -85,6 +90,8 @@ export default async function NuevoMovimientoPage({
                 clienteId: sp.cliente,
                 productoId: sp.producto,
                 cantidad: sp.cantidad,
+                prospectoId: sp.prospecto,
+                comprobante: sp.comprobante,
               }
         }
         copiarDe={

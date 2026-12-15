@@ -17,6 +17,9 @@ export const proveedorInput = z.object({
     .enum(["responsable_inscripto", "monotributo", "exento"])
     .default("responsable_inscripto"),
   domicilio: opc,
+  /** Adenda v1.13 (D-99): misma lista que Clientes y Seguimiento. */
+  provincia: opc,
+  localidad: opc,
   contactoNombre: opc,
   contactoRol: opc,
   email: z

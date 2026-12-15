@@ -14,6 +14,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { fichaCliente } from "@/features/clientes/queries";
+import { clienteIncompleto } from "@/features/seguimiento/queries";
 import {
   CONDICION_IVA_LABEL,
   CONDICION_PAGO_LABEL,
@@ -41,7 +42,9 @@ export default async function FichaClientePage({
   const { id } = await params;
   const user = await requireUser();
   const UUID = /^[0-9a-f-]{36}$/i;
-  const ficha = UUID.test(id) ? await fichaCliente(id) : null;
+  const [ficha, incompleto] = UUID.test(id)
+    ? await Promise.all([fichaCliente(id), clienteIncompleto(id)])
+    : [null, false];
   if (!ficha) notFound();
 
   const c = ficha.cliente;
@@ -79,7 +82,18 @@ export default async function FichaClientePage({
               {c.plazoDias ? ` · ${c.plazoDias} días` : ""}
             </Badge>
             {c.activo ? <Badge variant="secondary">Activo</Badge> : <Badge variant="outline">Inactivo</Badge>}
+            {incompleto ? (
+              <Badge className="bg-amber-100 text-amber-900 dark:bg-amber-900 dark:text-amber-100">
+                Datos incompletos
+              </Badge>
+            ) : null}
           </div>
+          {incompleto ? (
+            <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+              Vino del seguimiento comercial sin CUIT/DNI (o sin domicilio fiscal siendo RI). Las
+              ventas se cargan, pero no se le puede facturar hasta completar los datos con Editar.
+            </p>
+          ) : null}
         </div>
         {editable ? (
           <div className="flex gap-2">

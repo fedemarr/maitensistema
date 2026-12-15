@@ -51,6 +51,7 @@ export const tipoCliente = pgEnum("tipo_cliente", [
   "distribuidor",
   "marca_aliada",
   "prensa_influencer",
+  "groomer",
 ]);
 
 /** Condición frente al IVA del cliente (AFIP/ARCA). Define el tipo de
@@ -173,6 +174,9 @@ export const proveedores = pgTable(
       .notNull()
       .default("responsable_inscripto"),
     domicilio: text("domicilio"),
+    /** Par provincia / localidad compartido con Clientes y Seguimiento (v1.13 D-99). */
+    provincia: text("provincia"),
+    localidad: text("localidad"),
     contactoNombre: text("contacto_nombre"),
     contactoRol: text("contacto_rol"),
     mailPago: text("mail_pago"),
@@ -614,6 +618,10 @@ export const movimientos = pgTable("movimientos", {
   conteoId: uuid("conteo_id").references((): AnyPgColumn => conteosStock.id),
   /** Adenda v1.12: venta / devolución generada por una rendición de consignación. */
   rendicionId: uuid("rendicion_id").references((): AnyPgColumn => rendicionesConsignacion.id),
+  /** Destino prospecto de un Tester / Presentación (adenda v1.13 §6, D-96). */
+  prospectoId: uuid("prospecto_id").references((): AnyPgColumn => prospectos.id, {
+    onDelete: "set null",
+  }),
   clienteId: uuid("cliente_id").references(() => clientes.id, {
     onDelete: "set null",
   }),
@@ -1553,5 +1561,79 @@ export const borradoresFactura = pgTable("borradores_factura", {
   id: uuid("id").primaryKey().defaultRandom(),
   datos: text("datos").notNull(),
   creadoPor: uuid("creado_por").references(() => perfiles.id),
+  ...timestamps,
+});
+
+/* ── Seguimiento comercial (adenda v1.13) ──────────────────── */
+
+/** Cinco colores fijos con nombre libre (D-101). Nunca rojo ni ámbar. */
+export const etiquetasSeguimiento = pgTable("etiquetas_seguimiento", {
+  id: integer("id").primaryKey(),
+  color: text("color").notNull(),
+  nombre: text("nombre").notNull(),
+  orden: integer("orden").notNull(),
+});
+
+export const configuracionSeguimiento = pgTable("configuracion_seguimiento", {
+  id: integer("id").primaryKey().default(1),
+  diasFrio: integer("dias_frio").notNull().default(30),
+  ...timestamps,
+});
+
+export const prospectos = pgTable(
+  "prospectos",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    nombre: text("nombre").notNull(),
+    tipo: tipoCliente("tipo").notNull().default("pet_shop"),
+    contacto: text("contacto"),
+    telefono: text("telefono"),
+    mail: text("mail"),
+    instagram: text("instagram"),
+    direccion: text("direccion"),
+    provincia: text("provincia"),
+    localidad: text("localidad"),
+    /** Cómo nos conoció. */
+    canal: text("canal"),
+    responsableId: uuid("responsable_id").references(() => perfiles.id, {
+      onDelete: "set null",
+    }),
+    notas: text("notas"),
+    /** PROSPECTO | CONTACTADO | MUESTRA | PRESENTACION | PRIMERA_COMPRA | PERDIDO */
+    etapa: text("etapa").notNull().default("PROSPECTO"),
+    /** Hasta dos ids de etiquetas_seguimiento. */
+    etiquetas: integer("etiquetas").array().notNull().default(sql`{}::integer[]`),
+    perdidoMotivo: text("perdido_motivo"),
+    perdidoEn: date("perdido_en"),
+    fechaAlta: date("fecha_alta").notNull(),
+    fechaPrimeraCompra: date("fecha_primera_compra"),
+    /** 1:1 al convertir (D-97): el prospecto ES esa ficha de Clientes. */
+    clienteId: uuid("cliente_id").references(() => clientes.id, {
+      onDelete: "set null",
+    }),
+    creadoPor: uuid("creado_por").references(() => perfiles.id, {
+      onDelete: "set null",
+    }),
+    ...timestamps,
+  },
+  (t) => [uniqueIndex("prospectos_cliente_unico").on(t.clienteId)],
+);
+
+export const prospectoAcciones = pgTable("prospecto_acciones", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  prospectoId: uuid("prospecto_id")
+    .notNull()
+    .references(() => prospectos.id, { onDelete: "cascade" }),
+  /** VISITA | LLAMADA | MENSAJE | MUESTRA | PRESENTACION | SEGUIMIENTO | CAMBIO_ETAPA */
+  tipo: text("tipo").notNull(),
+  fecha: date("fecha").notNull(),
+  nota: text("nota"),
+  usuarioId: uuid("usuario_id").references(() => perfiles.id, {
+    onDelete: "set null",
+  }),
+  hecha: boolean("hecha").notNull().default(false),
+  hechaEn: timestamp("hecha_en", { withTimezone: true }),
+  etapaDesde: text("etapa_desde"),
+  etapaHasta: text("etapa_hasta"),
   ...timestamps,
 });

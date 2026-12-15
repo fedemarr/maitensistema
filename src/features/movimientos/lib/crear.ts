@@ -206,6 +206,8 @@ export async function crearMovimientoEnTx(
         fecha: data.fecha,
         tipo: data.tipo,
         clienteId: clienteId ?? null,
+        prospectoId:
+          data.tipo === "tester" || data.tipo === "presentacion" ? data.prospectoId : null,
         medioPago: regla.pideMedioPago ? (data.medioPago ?? null) : null,
         origen: meta.origen ?? "manual",
         origenExterno: meta.origenExterno ?? null,

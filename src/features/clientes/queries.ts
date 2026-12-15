@@ -1,6 +1,6 @@
 import "server-only";
 
-import { and, asc, desc, eq, inArray, ne, notInArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, ne, notInArray, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 
 import { db } from "@/db";
@@ -16,8 +16,10 @@ import {
   movimientos,
   perfiles,
   productos,
+  prospectos,
 } from "@/db/schema";
 import { historialCc } from "@/features/cc/queries";
+import { datosIncompletos } from "@/features/seguimiento/schema";
 
 import { analizarCc, hoyArg, plazoEfectivo, sumarDias, type MovCc } from "./lib/vencimientos";
 import { nombreCliente } from "./schema";
@@ -53,13 +55,15 @@ export type ClienteListItem = {
   enConsignacion: number;
   saldoCc: number;
   vencidoCc: number;
+  /** Adenda v1.13 (D-102): vino del seguimiento sin documento (o RI sin domicilio). */
+  incompleto: boolean;
 };
 
 /** Tabla general (§4). "12 m" = últimos 12 meses hasta hoy. */
 export async function listClientes(): Promise<ClienteListItem[]> {
   const desde = sumarDias(hoyArg(), -365);
 
-  const [base, ventas, consig, cc] = await Promise.all([
+  const [base, ventas, consig, cc, deProspecto] = await Promise.all([
     db.query.clientes.findMany({ orderBy: (c) => [asc(c.razonSocial)] }),
     db
       .select({
@@ -94,7 +98,12 @@ export async function listClientes(): Promise<ClienteListItem[]> {
       })
       .from(ccMovimientos)
       .where(eq(ccMovimientos.entidadTipo, "cliente")),
+    db
+      .select({ clienteId: prospectos.clienteId })
+      .from(prospectos)
+      .where(isNotNull(prospectos.clienteId)),
   ]);
+  const vinoDeProspecto = new Set(deProspecto.map((p) => p.clienteId));
 
   const ventaMap = new Map(ventas.map((v) => [v.clienteId, v]));
   const consigMap = new Map(consig.map((c) => [c.clienteId, Number(c.pend)]));
@@ -130,6 +139,7 @@ export async function listClientes(): Promise<ClienteListItem[]> {
       enConsignacion: Math.max(0, consigMap.get(c.id) ?? 0),
       saldoCc: saldo,
       vencidoCc: vencido,
+      incompleto: vinoDeProspecto.has(c.id) && datosIncompletos(c),
     };
   });
 }

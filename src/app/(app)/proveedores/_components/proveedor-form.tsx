@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Campo, Elegir, Tarjeta } from "@/components/gestion/primitives";
+import { ProvinciaLocalidad } from "@/components/gestion/provincia-localidad";
 import {
   guardarProveedor,
   maestrosProveedor,
@@ -26,6 +27,8 @@ export function ProveedorForm({ proveedor: p }: { proveedor?: Proveedor }) {
       (p?.condicionIva as ProveedorInput["condicionIva"]) ??
       "responsable_inscripto",
     domicilio: p?.domicilio ?? "",
+    provincia: p?.provincia ?? "",
+    localidad: p?.localidad ?? "",
     contactoNombre: p?.contactoNombre ?? "",
     contactoRol: p?.contactoRol ?? "",
     email: p?.email ?? "",
@@ -116,6 +119,8 @@ export function ProveedorForm({ proveedor: p }: { proveedor?: Proveedor }) {
                     ]
                       .filter(Boolean)
                       .join(", "),
+                    provincia: r.datos.domProvincia ?? f.provincia,
+                    localidad: r.datos.domLocalidad ?? f.localidad,
                   });
                   toast.success("Datos traídos de ARCA.");
                 })
@@ -143,6 +148,11 @@ export function ProveedorForm({ proveedor: p }: { proveedor?: Proveedor }) {
             </Elegir>
           </Campo>
           {fields([["domicilio", "Domicilio fiscal"]])}
+          <ProvinciaLocalidad
+            provincia={f.provincia ?? ""}
+            localidad={f.localidad ?? ""}
+            onChange={(v) => setF({ ...f, provincia: v.provincia, localidad: v.localidad })}
+          />
         </div>
       </Tarjeta>
       <Tarjeta>

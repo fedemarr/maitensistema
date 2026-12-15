@@ -16,6 +16,7 @@ import {
   ShoppingCartIcon,
   PackageIcon,
   TagIcon,
+  TargetIcon,
   TruckIcon,
   UsersIcon,
   type LucideIcon,
@@ -56,6 +57,7 @@ const NAV: { seccion: string | null; items: Item[] }[] = [
   {
     seccion: "Comercial",
     items: [
+      { href: "/seguimiento", label: "Seguimiento comercial", icon: TargetIcon },
       { href: "/movimientos", label: "Movimientos", icon: ArrowLeftRightIcon },
       { href: "/tiendanube", label: "Pedidos Tienda Nube", icon: ShoppingCartIcon },
       { href: "/consignaciones", label: "Consignaciones", icon: ClipboardListIcon },

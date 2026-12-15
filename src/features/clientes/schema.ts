@@ -9,6 +9,7 @@ export const tipoClienteEnum = [
   "distribuidor",
   "marca_aliada",
   "prensa_influencer",
+  "groomer",
 ] as const;
 
 export type TipoCliente = (typeof tipoClienteEnum)[number];
@@ -20,6 +21,7 @@ export const TIPO_LABEL: Record<TipoCliente, string> = {
   distribuidor: "Distribuidor / mayorista",
   marca_aliada: "Marca aliada",
   prensa_influencer: "Prensa / influencer",
+  groomer: "Groomer / peluquería",
 };
 
 /** Condición frente al IVA (AFIP/ARCA). Define Factura A (RI) vs B (resto). */

@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useMemo, useState, useTransition } from "react";
 import { toast } from "sonner";
 
+import { ProvinciaLocalidad } from "@/components/gestion/provincia-localidad";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -25,7 +26,6 @@ import {
   CONDICION_IVA_LABEL,
   CONDICION_PAGO_LABEL,
   DOC_TIPO_LABEL,
-  PROVINCIAS,
   SOCIAS,
   TIPO_LABEL,
   condicionIvaEnum,
@@ -328,20 +328,14 @@ export function ClienteForm({ cliente }: { cliente?: Cliente }) {
             <Campo label={ri ? "Domicilio fiscal (calle y número) *" : <>Domicilio fiscal<Opcional /></>}>
               <Input value={f.domCalle} onChange={(e) => set("domCalle", e.target.value)} />
             </Campo>
-            <Campo label="Localidad">
-              <Input value={f.domLocalidad} onChange={(e) => set("domLocalidad", e.target.value)} />
-            </Campo>
-            <Campo label="Provincia">
-              <Desplegable
-                value={f.domProvincia || NINGUNO}
-                onChange={(v) => set("domProvincia", v === NINGUNO ? "" : v)}
-                opciones={conNinguno(
-                  f.domProvincia && !(PROVINCIAS as readonly string[]).includes(f.domProvincia)
-                    ? [...PROVINCIAS, f.domProvincia]
-                    : PROVINCIAS,
-                )}
-              />
-            </Campo>
+            <ProvinciaLocalidad
+              provincia={f.domProvincia}
+              localidad={f.domLocalidad}
+              onChange={(v) => {
+                set("domProvincia", v.provincia);
+                set("domLocalidad", v.localidad);
+              }}
+            />
             <Campo label="CP">
               <Input value={f.domCp} onChange={(e) => set("domCp", e.target.value)} maxLength={10} />
             </Campo>
