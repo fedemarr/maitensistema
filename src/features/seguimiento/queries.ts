@@ -228,39 +228,6 @@ export async function seguimiento(): Promise<{
   return { prospectos: vistas, etiquetas: etqs, diasFrio: cfg.diasFrio, responsables: usuarios };
 }
 
-/** Avisos de Inicio (§5): acciones de hoy y vencidas por responsable, fríos, clientes incompletos. */
-export async function alertasSeguimiento() {
-  const hoy = hoyStock();
-  const [{ prospectos: ps }, incompletos] = await Promise.all([
-    seguimiento(),
-    clientesIncompletos(),
-  ]);
-  const pendientes = ps
-    .filter((p) => esActivo(p.etapa) && p.proxima && p.proxima.fecha <= hoy)
-    .map((p) => ({
-      prospectoId: p.id,
-      prospecto: p.nombre,
-      responsable: p.responsable ?? "Sin responsable",
-      tipo: p.proxima!.tipo,
-      fecha: p.proxima!.fecha,
-      vencida: p.proxima!.fecha < hoy,
-    }));
-  const porResponsable = new Map<string, typeof pendientes>();
-  for (const x of pendientes) {
-    const l = porResponsable.get(x.responsable) ?? [];
-    l.push(x);
-    porResponsable.set(x.responsable, l);
-  }
-  return {
-    porResponsable: [...porResponsable.entries()].map(([responsable, items]) => ({
-      responsable,
-      items: items.sort((a, b) => a.fecha.localeCompare(b.fecha)),
-    })),
-    frios: ps.filter((p) => p.frio).map((p) => ({ id: p.id, nombre: p.nombre })),
-    incompletos,
-  };
-}
-
 /** Clientes que vinieron del seguimiento y no se pueden facturar todavía (D-102). */
 export async function clientesIncompletos() {
   const rows = await db

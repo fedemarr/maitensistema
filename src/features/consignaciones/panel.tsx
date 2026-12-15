@@ -70,7 +70,11 @@ export function ConsignacionesPanel({
   const [filtro, setFiltro] = useState<"todas" | "rendir" | "lote">("todas");
   const [q, setQ] = useState("");
   const [abiertos, setAbiertos] = useState<Record<string, boolean>>({});
-  const [rindiendo, setRindiendo] = useState<ClienteConsignacion | null>(null);
+  // Adenda v1.14: Inicio → "Rendir con <cliente>" llega con ?rendir=clienteId.
+  const [rindiendo, setRindiendo] = useState<ClienteConsignacion | null>(() => {
+    const c = params.get("rendir");
+    return (editable && clientes.find((x) => x.clienteId === c)) || null;
+  });
   // Adenda v1.13: la conversión de un prospecto "fue una consignación" llega con ?entregar=clienteId.
   const [entregando, setEntregando] = useState<{ clienteId?: string } | null>(() => {
     const c = params.get("entregar");

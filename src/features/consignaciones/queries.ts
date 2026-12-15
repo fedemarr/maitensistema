@@ -208,29 +208,6 @@ export async function consignacionesPorCliente(): Promise<{
 }
 
 /** Avisos de Inicio (§2): plazo vencido / por vencer y lotes por vencer en clientes. */
-export async function alertasConsignacion() {
-  const { clientes: cs, config } = await consignacionesPorCliente();
-  return {
-    vencidos: cs
-      .filter((c) => c.estado === "para_rendir")
-      .map((c) => ({ cliente: c.cliente, desde: c.plazoMasProximo })),
-    pronto: cs.filter((c) => c.estado === "rendir_pronto").length,
-    lotes: cs.flatMap((c) =>
-      c.lineas
-        .filter((l) => ["proximo", "urgente", "vencido"].includes(l.estadoLote))
-        .map((l) => ({
-          cliente: c.cliente,
-          producto: l.producto,
-          lote: l.lote,
-          vence: l.venceLote,
-          estado: l.estadoLote,
-          unidades: l.pendientes,
-        })),
-    ),
-    avisoDias: config.avisoDias,
-  };
-}
-
 /** Pendiente por producto/lote de un cliente (formularios acotados, D-92). */
 export async function pendientesDeCliente(clienteId: string) {
   const rows = await db

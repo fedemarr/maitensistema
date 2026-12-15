@@ -1637,3 +1637,26 @@ export const prospectoAcciones = pgTable("prospecto_acciones", {
   etapaHasta: text("etapa_hasta"),
   ...timestamps,
 });
+
+/* ── Adenda v1.14: Inicio ─────────────────────────────────────── */
+
+/**
+ * Tilde "visto" de una línea de "Para hacer hoy" (D-107): la oculta para ese
+ * usuario sin resolverla. Vale solo el día `fecha` y mientras la `firma`
+ * (el estado de la línea) no cambie; si no, la línea vuelve.
+ */
+export const inicioVistos = pgTable(
+  "inicio_vistos",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    usuarioId: uuid("usuario_id")
+      .notNull()
+      .references(() => perfiles.id, { onDelete: "cascade" }),
+    tipoLinea: text("tipo_linea").notNull(),
+    clave: text("clave").notNull(),
+    firma: text("firma").notNull(),
+    fecha: date("fecha").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("inicio_vistos_unico").on(t.usuarioId, t.tipoLinea, t.clave)],
+);

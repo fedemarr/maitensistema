@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useMemo, useState } from "react";
 
 import {
@@ -81,6 +82,9 @@ const COLS: Columna<C>[] = [
 export function ClientesList({ clientes }: { clientes: C[] }) {
   const [q, setQ] = useState("");
   const [inactivos, setInactivos] = useState(false);
+  // Adenda v1.14: Inicio → "N clientes con datos incompletos" abre con este filtro.
+  const params = useSearchParams();
+  const [soloIncompletos, setSoloIncompletos] = useState(params.get("incompletos") === "1");
   const [filtros, setFiltros] = useState<Record<string, Filtro>>({});
   const [orden, setOrden] = useState<Orden>(ORDEN_DEFAULT);
 
@@ -90,6 +94,7 @@ export function ClientesList({ clientes }: { clientes: C[] }) {
     const t = q.trim().toLowerCase();
     const td = t.replace(/\D/g, "");
     const r = base.filter((c) => {
+      if (soloIncompletos && !c.incompleto) return false;
       if (t) {
         const txt = [c.nombreFantasia, c.razonSocial, c.mailContacto, c.mailFacturacion, c.telefono, c.contactoNombre]
           .filter(Boolean)
@@ -101,7 +106,7 @@ export function ClientesList({ clientes }: { clientes: C[] }) {
       return pasaFiltros(c, COLS, filtros);
     });
     return ordenar(r, COLS, orden);
-  }, [base, q, filtros, orden]);
+  }, [base, q, filtros, orden, soloIncompletos]);
 
   const activos = clientes.filter((c) => c.activo).length;
 
@@ -117,6 +122,10 @@ export function ClientesList({ clientes }: { clientes: C[] }) {
         <label className="flex items-center gap-2 text-sm">
           <input type="checkbox" checked={inactivos} onChange={(e) => setInactivos(e.target.checked)} />
           Mostrar inactivos
+        </label>
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={soloIncompletos} onChange={(e) => setSoloIncompletos(e.target.checked)} />
+          Solo datos incompletos
         </label>
         <span className="ml-auto text-xs text-muted-foreground">
           {filas.length} de {inactivos ? clientes.length : activos} clientes

@@ -203,10 +203,11 @@ assert.ok(conv3.ok, !conv3.ok ? conv3.error : "");
 assert.match(conv3.siguiente ?? "", /^\/consignaciones\?entregar=/);
 assert.equal(await q.clienteIncompleto(conv3.clienteId), true);
 
-/* ── 8. Alertas de Inicio ── */
-const al = await q.alertasSeguimiento();
-assert.ok(al.incompletos.some((c) => c.id === conv.clienteId));
-assert.ok(!al.porResponsable.some((g) => g.items.some((i) => i.prospectoId === pid)));
+/* ── 8. Inicio (v1.14): datos incompletos y acciones del seguimiento ── */
+const { datosInicio } = await import("../src/features/inicio/queries");
+const ini = await datosInicio(actor.id);
+assert.ok(ini.lineas.some((l) => l.tipo === "clientes_incompletos"));
+assert.ok(!ini.lineas.some((l) => l.tipo === "seguimiento_accion" && l.href.endsWith(pid)));
 
 console.log("seguimiento: ok");
 process.exit(0);

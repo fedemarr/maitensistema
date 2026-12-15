@@ -4,7 +4,7 @@ import { etiquetaIva } from "@/lib/iva";
 import { Fecha } from "@/components/gestion/fecha";
 import Link from "next/link";
 import { useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import { FileText, FileMinus, FilePlus } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -24,8 +24,11 @@ export function FacturacionPanel({
   data: DatosFacturacion;
   editable: boolean;
 }) {
+  const params = useSearchParams();
   const router = useRouter(),
-    [tab, setTab] = useState("emitir"),
+    [tab, setTab] = useState(params.get("tab") === "comprobantes" ? "comprobantes" : "emitir"),
+    // Adenda v1.14: Inicio → "N facturas sin enviar" abre con este filtro.
+    [sinEnviar, setSinEnviar] = useState(params.get("envio") === "pendiente"),
     [q, setQ] = useState(""),
     [filtros, setFiltros] = useState<Record<string, string>>({}),
     [desc, setDesc] = useState(true),
@@ -68,6 +71,7 @@ export function FacturacionPanel({
           .join(" ")
           .toLowerCase()
           .includes(q.toLowerCase()) &&
+        (!sinEnviar || ["Sin mail", "Error"].includes(vals(f).Envío)) &&
         Object.entries(vals(f)).every(([k, v]) =>
           v.toLowerCase().includes((filtros[k] ?? "").toLowerCase()),
         ),
@@ -167,6 +171,14 @@ export function FacturacionPanel({
             value={q}
             onChange={(e) => setQ(e.target.value)}
           />
+          {sinEnviar && (
+            <p className="text-sm">
+              Mostrando solo las facturas sin enviar (sin mail o con error).{" "}
+              <button className="underline" onClick={() => setSinEnviar(false)}>
+                Ver todas
+              </button>
+            </p>
+          )}
           <div className="overflow-x-auto rounded-xl border bg-card">
             <table className="w-full text-left text-sm">
               <thead className="bg-muted/50">
