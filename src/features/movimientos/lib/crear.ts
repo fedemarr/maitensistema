@@ -1,6 +1,5 @@
 import "server-only";
 
-
 import { and, asc, eq, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 
@@ -29,15 +28,15 @@ import { generarAsientoMovimiento } from "@/features/finanzas/lib/posting";
 import { registrarAuditoria } from "@/lib/audit";
 import { round2 } from "@/lib/stock";
 import { tomarFefo } from "@/features/stock/fefo";
-import { configuracionConsignacion, configuracionStock, lotes } from "@/db/schema";
+import {
+  configuracionConsignacion,
+  configuracionStock,
+  lotes,
+} from "@/db/schema";
 import { crearRemito } from "@/features/consignaciones/lib/remito";
 import { imputarCreditoACuenta } from "@/features/tesoreria/lib/a-cuenta";
 import { hoyStock } from "@/features/stock/schema";
-import {
-  movimientoInput,
-  reglaDe,
-  type MovimientoInput,
-} from "../schema";
+import { movimientoInput, reglaDe, type MovimientoInput } from "../schema";
 
 import { transaccion, type Tx } from "./tx";
 
@@ -66,6 +65,8 @@ export function sumarDias(fechaISO: string, dias: number) {
  * nulo y `meta.origen = "tiendanube"`).
  */
 export type MetaCreacion = {
+  envioCostoTienda?: number | null;
+  tiendanubeTotal?: number;
   origen?: string;
   origenExterno?: string | null;
   /** Adenda v1.12: venta / devolución generada por una rendición. */
@@ -124,7 +125,13 @@ export async function crearMovimientoEnTx(
     };
   }
   const data = parsed.data;
-  if (String(data.tipo) === "ajuste") return { ok:false, error:"Los ajustes se hacen contando desde Stock." };
+  if (
+    Number(data.envioCobradoBruto) > 0 &&
+    !["venta", "venta_consignacion"].includes(data.tipo)
+  )
+    return { ok: false, error: "El envío cobrado solo corresponde a ventas." };
+  if (String(data.tipo) === "ajuste")
+    return { ok: false, error: "Los ajustes se hacen contando desde Stock." };
   const regla = reglaDe(data.tipo);
 
   if (
@@ -204,10 +211,22 @@ export async function crearMovimientoEnTx(
       .insert(movimientos)
       .values({
         fecha: data.fecha,
+        envioCostoTienda:
+          meta.envioCostoTienda == null ? null : String(meta.envioCostoTienda),
+        tiendanubeTotal:
+          meta.tiendanubeTotal === undefined
+            ? null
+            : String(meta.tiendanubeTotal),
+        envioCobradoBruto: String(data.envioCobradoBruto ?? 0),
+        envioCobradoNeto: String(round2((data.envioCobradoBruto ?? 0) / 1.21)),
+        envioDescripcion: data.envioDescripcion,
+        envioOrigen: meta.origen === "tiendanube" ? "TIENDANUBE" : "MANUAL",
         tipo: data.tipo,
         clienteId: clienteId ?? null,
         prospectoId:
-          data.tipo === "tester" || data.tipo === "presentacion" ? data.prospectoId : null,
+          data.tipo === "tester" || data.tipo === "presentacion"
+            ? data.prospectoId
+            : null,
         medioPago: regla.pideMedioPago ? (data.medioPago ?? null) : null,
         origen: meta.origen ?? "manual",
         origenExterno: meta.origenExterno ?? null,
@@ -228,8 +247,7 @@ export async function crearMovimientoEnTx(
         ? await tx.select().from(configuracionConsignacion).limit(1)
         : [];
     const rendirAntesDe =
-      data.rendirAntesDe ??
-      sumarDias(data.fecha, cfgConsig?.plazoDias ?? 30);
+      data.rendirAntesDe ?? sumarDias(data.fecha, cfgConsig?.plazoDias ?? 30);
     if (regla.consig === "entregar" && rendirAntesDe < data.fecha)
       return {
         ok: false as const,
@@ -374,14 +392,30 @@ export async function crearMovimientoEnTx(
           };
         const [cfgStock] = await tx.select().from(configuracionStock);
         const fechasLotes = await tx.select().from(lotes);
-        abiertas.sort((a,b) => (fechasLotes.find(l=>l.id===a.loteId)?.fechaVencimiento??"9999").localeCompare(fechasLotes.find(l=>l.id===b.loteId)?.fechaVencimiento??"9999"));
+        abiertas.sort((a, b) =>
+          (
+            fechasLotes.find((l) => l.id === a.loteId)?.fechaVencimiento ??
+            "9999"
+          ).localeCompare(
+            fechasLotes.find((l) => l.id === b.loteId)?.fechaVencimiento ??
+              "9999",
+          ),
+        );
         let restante = abs;
         for (const c of abiertas) {
           if (restante <= 0) break;
           const pend = c.entregadas - c.vendidas - c.devueltas;
           if (pend <= 0) continue;
-          const venc = fechasLotes.find(l=>l.id===c.loteId)?.fechaVencimiento;
-          if(regla.consig === "vender" && cfgStock?.vencidoBloquea && venc && venc < hoyStock()) continue;
+          const venc = fechasLotes.find(
+            (l) => l.id === c.loteId,
+          )?.fechaVencimiento;
+          if (
+            regla.consig === "vender" &&
+            cfgStock?.vencidoBloquea &&
+            venc &&
+            venc < hoyStock()
+          )
+            continue;
           const toma = Math.min(pend, restante);
           if (!consignacionRef) consignacionRef = c.id;
           if (regla.consig === "vender") {
@@ -564,4 +598,3 @@ export async function crearMovimientoEnTx(
     },
   };
 }
-

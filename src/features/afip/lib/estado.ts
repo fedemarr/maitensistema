@@ -1,3 +1,4 @@
+import { itemEnvio } from "@/features/facturacion/envio";
 import "server-only";
 
 import { and, eq, inArray, ne } from "drizzle-orm";
@@ -141,16 +142,18 @@ export async function guardarExterna(
     })
     .from(movimientoItems)
     .where(eq(movimientoItems.movimientoId, movimientoId));
-  // Mismo cálculo que una del sistema, según el tipo cargado (adenda v1.7 §3).
-  const imp = importesComprobante(
-    d.tipoComprobante,
-    items.map((it) => ({
-      cantidad: it.cantidad,
-      precioNeto: Number(it.precioNeto ?? 0),
-      precioBruto: Number(it.precioBruto ?? 0),
-      ancla: it.precioAncla as PrecioAncla,
-    })),
-  );
+  const movimientoEnvio = await tx.query.movimientos.findFirst({
+    where: eq(movimientos.id, movimientoId),
+  });
+  const precios = items.map((it) => ({
+    cantidad: it.cantidad,
+    precioNeto: Number(it.precioNeto ?? 0),
+    precioBruto: Number(it.precioBruto ?? 0),
+    ancla: it.precioAncla as PrecioAncla,
+  }));
+  if (movimientoEnvio && Number(movimientoEnvio.envioCobradoBruto) > 0)
+    precios.push(itemEnvio(movimientoEnvio));
+  const imp = importesComprobante(d.tipoComprobante, precios);
   const cli = await clienteDeMovimiento(tx, movimientoId);
   const digitos = (cli.docNumero ?? "").replace(/\D/g, "");
   const docTipo =
@@ -246,7 +249,8 @@ export async function reasentarVenta(
     await tx.delete(asientoLineas).where(eq(asientoLineas.asientoId, a.id));
     await tx.delete(asientos).where(eq(asientos.id, a.id));
   }
-  await generarAsientoMovimiento(tx, movimientoId, actorId);
+  const asientoId=await generarAsientoMovimiento(tx, movimientoId, actorId);
   // Adenda v1.12 §4: si el cliente pagó a cuenta antes del comprobante, se imputa solo.
   await imputarCreditoACuenta(tx, movimientoId, actorId);
+  return asientoId;
 }

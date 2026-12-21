@@ -1,5 +1,6 @@
 ﻿import { z } from "zod";
 export const itemFactura = z.object({
+  tipoItem: z.enum(["PRODUCTO", "ENVIO", "CONCEPTO_LIBRE"]).optional(),
   productoId: z.uuid().nullable(),
   descripcion: z.string().trim().min(1).max(300),
   cantidad: z.number().finite().positive().max(1000000),

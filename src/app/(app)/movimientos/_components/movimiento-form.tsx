@@ -1,5 +1,6 @@
 "use client";
-
+import { completarPrecio } from "@/features/afip/importes";
+import { MoneyInput } from "@/components/gestion/money-input";
 
 import { useRouter } from "next/navigation";
 import { useId, useMemo, useState } from "react";
@@ -32,7 +33,12 @@ import {
   type DatosExterna,
 } from "@/features/afip/_components/campos-externa";
 import { subirPdfExterna } from "@/features/afip/_components/subir-pdf";
-import { avisoTipoExterna, llevaFacturacion, tipoFacturaEsperado, type ComprobanteAlta } from "@/features/afip/schema";
+import {
+  avisoTipoExterna,
+  llevaFacturacion,
+  tipoFacturaEsperado,
+  type ComprobanteAlta,
+} from "@/features/afip/schema";
 import {
   importesComprobante,
   parPrecio,
@@ -67,7 +73,8 @@ import { fmtMoney, fmtNumber } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 type Prod = { id: string; nombre: string; ppp: string; stock?: number };
-type Cli = Pick<ClienteActivo, "id" | "nombre" | "tipo"> & Partial<ClienteActivo>;
+type Cli = Pick<ClienteActivo, "id" | "nombre" | "tipo"> &
+  Partial<ClienteActivo>;
 type Lote = { id: string; nombre: string };
 
 const NUEVO_CLI = "__new__";
@@ -79,10 +86,20 @@ type CopiarDe = {
   clienteId: string;
   medioPago: string;
   observaciones: string;
-  items: { productoId: string; cantidad: string; precio: string; bruto?: string; ancla?: PrecioAncla }[];
+  items: {
+    productoId: string;
+    cantidad: string;
+    precio: string;
+    bruto?: string;
+    ancla?: PrecioAncla;
+  }[];
 };
 
-const COMPROBANTE_OPCIONES: { k: ComprobanteAlta; titulo: string; sub: string }[] = [
+const COMPROBANTE_OPCIONES: {
+  k: ComprobanteAlta;
+  titulo: string;
+  sub: string;
+}[] = [
   {
     k: "sistema",
     titulo: "Facturar desde el sistema",
@@ -144,20 +161,33 @@ export function MovimientoForm({
         ? (pre!.tipo as TipoManual)
         : "venta"),
   );
-  const [tipoElegido,setTipoElegido]=useState(pre?.tipo!=="elegir");
+  const [tipoElegido, setTipoElegido] = useState(pre?.tipo !== "elegir");
   const regla = reglaDe(tipo);
   const esVenta = llevaFacturacion(tipo);
-  const consumidorFinal = clientes.find((c) => c.razonSocial === CONSUMIDOR_FINAL || c.nombre === CONSUMIDOR_FINAL);
+  const consumidorFinal = clientes.find(
+    (c) => c.razonSocial === CONSUMIDOR_FINAL || c.nombre === CONSUMIDOR_FINAL,
+  );
 
   const [fecha, setFecha] = useState(new Date().toISOString().slice(0, 10));
   const [rendirAntesDe, setRendirAntesDe] = useState("");
-  const clienteInicial = copiarDe?.clienteId || pre?.clienteId || (esVenta ? (consumidorFinal?.id ?? "") : "");
+  const clienteInicial =
+    copiarDe?.clienteId ||
+    pre?.clienteId ||
+    (esVenta ? (consumidorFinal?.id ?? "") : "");
   const [clienteId, setClienteId] = useState(clienteInicial);
-  const [clienteTexto, setClienteTexto] = useState(clientes.find((c) => c.id === clienteInicial)?.nombre ?? "");
+  const [clienteTexto, setClienteTexto] = useState(
+    clientes.find((c) => c.id === clienteInicial)?.nombre ?? "",
+  );
   const [nuevoNombre, setNuevoNombre] = useState("");
   const [nuevoTipo, setNuevoTipo] = useState<string>("particular");
-  const [medioPago, setMedioPago] = useState<MedioPago>((copiarDe?.medioPago as MedioPago) || "efectivo");
+  const [medioPago, setMedioPago] = useState<MedioPago>(
+    (copiarDe?.medioPago as MedioPago) || "efectivo",
+  );
   const [loteId, setLoteId] = useState("");
+  const [envio, setEnvio] = useState(
+      completarPrecio({ precioBruto: 0, ancla: "bruto" }),
+    ),
+    [envioDesc, setEnvioDesc] = useState("");
   const [obs, setObs] = useState(copiarDe?.observaciones ?? "");
   const [comprobante, setComprobante] = useState<ComprobanteAlta>(
     pre?.comprobante === "sin_comprobante" ? "sin_comprobante" : "sistema",
@@ -188,7 +218,9 @@ export function MovimientoForm({
           key: crypto.randomUUID(),
           productoId: i.productoId,
           cantidad: i.cantidad,
-          ...(i.ancla === "bruto" && i.bruto ? parPrecio("bruto", i.bruto) : parPrecio("neto", i.precio)),
+          ...(i.ancla === "bruto" && i.bruto
+            ? parPrecio("bruto", i.bruto)
+            : parPrecio("neto", i.precio)),
           precioAuto: false,
         }))
       : [
@@ -205,10 +237,18 @@ export function MovimientoForm({
   );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [dialogo, setDialogo] = useState<null | { tipo: "errores"; errores: string[] } | { tipo: "cero" }>(null);
+  const [dialogo, setDialogo] = useState<
+    null | { tipo: "errores"; errores: string[] } | { tipo: "cero" }
+  >(null);
 
-  const prodById = useMemo(() => new Map(productos.map((p) => [p.id, p])), [productos]);
-  const cli = clienteId && clienteId !== NUEVO_CLI ? clientes.find((c) => c.id === clienteId) : undefined;
+  const prodById = useMemo(
+    () => new Map(productos.map((p) => [p.id, p])),
+    [productos],
+  );
+  const cli =
+    clienteId && clienteId !== NUEVO_CLI
+      ? clientes.find((c) => c.id === clienteId)
+      : undefined;
 
   const precioMap = useMemo(
     () =>
@@ -230,7 +270,10 @@ export function MovimientoForm({
   };
 
   /** Precio sugerido (retail o mayorista según el tipo de cliente actual). */
-  function precioSugerido(productoId: string, esMayorista: boolean): number | null {
+  function precioSugerido(
+    productoId: string,
+    esMayorista: boolean,
+  ): number | null {
     const entry = precioMap.get(productoId);
     if (!entry) return null;
     return esMayorista ? (entry.mayorista ?? entry.retail) : entry.retail;
@@ -243,7 +286,9 @@ export function MovimientoForm({
       is.map((i) => {
         if (!i.precioAuto || !i.productoId) return i;
         const sugerido = precioSugerido(i.productoId, esMayorista);
-        return sugerido != null ? { ...i, ...parPrecio("neto", String(sugerido)) } : i;
+        return sugerido != null
+          ? { ...i, ...parPrecio("neto", String(sugerido)) }
+          : i;
       }),
     );
   }
@@ -251,8 +296,13 @@ export function MovimientoForm({
   function elegirCliente(id: string) {
     setClienteId(id);
     if (!regla.pidePrecio) return;
-    const tipoCli = id === NUEVO_CLI ? nuevoTipo : (clientes.find((c) => c.id === id)?.tipo ?? null);
-    recalcularPreciosAuto((TIPOS_CLIENTE_MAYORISTA as readonly string[]).includes(tipoCli ?? ""));
+    const tipoCli =
+      id === NUEVO_CLI
+        ? nuevoTipo
+        : (clientes.find((c) => c.id === id)?.tipo ?? null);
+    recalcularPreciosAuto(
+      (TIPOS_CLIENTE_MAYORISTA as readonly string[]).includes(tipoCli ?? ""),
+    );
   }
 
   /** Búsqueda por nombre de fantasía, razón social o CUIT (adenda v1.5 §4). */
@@ -263,7 +313,9 @@ export function MovimientoForm({
     const exacto =
       clientes.find((c) => c.nombre.toLowerCase() === t) ??
       clientes.find((c) => (c.razonSocial ?? "").toLowerCase() === t) ??
-      (dig.length >= 7 ? clientes.find((c) => (c.docNumero ?? "") === dig) : undefined);
+      (dig.length >= 7
+        ? clientes.find((c) => (c.docNumero ?? "") === dig)
+        : undefined);
     if (exacto) elegirCliente(exacto.id);
     else if (clienteId !== NUEVO_CLI) setClienteId("");
   }
@@ -277,37 +329,52 @@ export function MovimientoForm({
           const pedido = items
             .filter((x) => x.productoId === it.productoId)
             .reduce((a, x) => a + Math.abs(Number(x.cantidad) || 0), 0);
-          return p && p.stock != null && pedido > p.stock ? { p, pedido } : null;
+          return p && p.stock != null && pedido > p.stock
+            ? { p, pedido }
+            : null;
         })
-        .filter((x, i, arr) => x && arr.findIndex((y) => y?.p.id === x.p.id) === i)
+        .filter(
+          (x, i, arr) => x && arr.findIndex((y) => y?.p.id === x.p.id) === i,
+        )
     : [];
 
   // D-92: venta/devolución de consignación acotadas a lo consignado a ese cliente.
   const esDeConsig = regla.consig === "vender" || regla.consig === "devolver";
-  const consigCli = esDeConsig && cli ? consignado.filter((c) => c.clienteId === cli.id) : null;
+  const consigCli =
+    esDeConsig && cli ? consignado.filter((c) => c.clienteId === cli.id) : null;
   const pendienteDe = (productoId: string) =>
-    consigCli?.filter((c) => c.productoId === productoId).reduce((a, c) => a + c.pendientes, 0) ?? 0;
+    consigCli
+      ?.filter((c) => c.productoId === productoId)
+      .reduce((a, c) => a + c.pendientes, 0) ?? 0;
   const excedidosConsig = consigCli
     ? [...new Set(items.map((i) => i.productoId))]
         .map((pid) => ({
           p: prodById.get(pid),
           pendiente: pendienteDe(pid),
-          pedido: items.filter((x) => x.productoId === pid).reduce((a, x) => a + Math.abs(Number(x.cantidad) || 0), 0),
+          pedido: items
+            .filter((x) => x.productoId === pid)
+            .reduce((a, x) => a + Math.abs(Number(x.cantidad) || 0), 0),
         }))
         .filter((x) => x.p && x.pedido > x.pendiente)
     : [];
   const plazoSugerido = (() => {
-    const d = new Date(`${fecha || new Date().toISOString().slice(0, 10)}T12:00:00Z`);
+    const d = new Date(
+      `${fecha || new Date().toISOString().slice(0, 10)}T12:00:00Z`,
+    );
     d.setUTCDate(d.getUTCDate() + plazoConsignacion);
     return d.toISOString().slice(0, 10);
   })();
 
   const condIva = (cli?.condicionIva ?? "consumidor_final") as CondicionIva;
   const tipoFact = tipoFacturaEsperado(cli?.condicionIva);
-  const riSinDomicilio = cli?.condicionIva === "responsable_inscripto" && !cli.tieneDomicilio;
-  const avisoExterna = cli ? avisoTipoExterna(externa.tipoComprobante, cli.condicionIva, cli.nombre) : null;
+  const riSinDomicilio =
+    cli?.condicionIva === "responsable_inscripto" && !cli.tieneDomicilio;
+  const avisoExterna = cli
+    ? avisoTipoExterna(externa.tipoComprobante, cli.condicionIva, cli.nombre)
+    : null;
   /** Campo de precio "principal" (foco por defecto, adenda v1.7 §2): con IVA salvo RI. */
-  const campoPrincipal: PrecioAncla = cli?.condicionIva === "responsable_inscripto" ? "neto" : "bruto";
+  const campoPrincipal: PrecioAncla =
+    cli?.condicionIva === "responsable_inscripto" ? "neto" : "bruto";
 
   const resumen = useMemo(() => {
     let costo = 0;
@@ -316,7 +383,12 @@ export function MovimientoForm({
       const q = Math.abs(Number(it.cantidad) || 0);
       const ppp = Number(prodById.get(it.productoId)?.ppp ?? 0);
       if (regla.impacto === "ingreso")
-        precios.push({ cantidad: q, precioNeto: Number(it.precio) || 0, precioBruto: Number(it.bruto) || 0, ancla: it.ancla });
+        precios.push({
+          cantidad: q,
+          precioNeto: Number(it.precio) || 0,
+          precioBruto: Number(it.bruto) || 0,
+          ancla: it.ancla,
+        });
       if (regla.generaCosto && regla.deposito !== "no") costo += q * ppp;
       if (regla.consig === "vender") costo += q * ppp;
     }
@@ -340,22 +412,41 @@ export function MovimientoForm({
   /** Validaciones al crear (§4): las que bloquean van a un diálogo "Revisá estos puntos". */
   function validar(): string[] {
     const e: string[] = [];
-    if(!tipoElegido)e.push("Elegí el tipo de movimiento.");
-    if (esVenta && !clienteId) e.push('Una venta necesita cliente. Si no está identificado, elegí "Consumidor final".');
-    if (clienteId === NUEVO_CLI && !nuevoNombre.trim()) e.push("Poné el nombre del cliente nuevo.");
-    if (!items.length || items.some((it) => tipo !== "ajuste" && !(Number(it.cantidad) > 0)))
+    if (!tipoElegido) e.push("Elegí el tipo de movimiento.");
+    if (esVenta && !clienteId)
+      e.push(
+        'Una venta necesita cliente. Si no está identificado, elegí "Consumidor final".',
+      );
+    if (clienteId === NUEVO_CLI && !nuevoNombre.trim())
+      e.push("Poné el nombre del cliente nuevo.");
+    if (
+      !items.length ||
+      items.some((it) => tipo !== "ajuste" && !(Number(it.cantidad) > 0))
+    )
       e.push("Cada ítem necesita cantidad mayor a 0.");
-    for (const f of faltantes) if (f) e.push(`Stock insuficiente de ${f.p.nombre}: quedan ${fmtNumber(f.p.stock ?? 0)} u.`);
-    if (consigCli && !consigCli.length) e.push(`${cli?.nombre ?? "El cliente"} no tiene mercadería en consignación.`);
+    for (const f of faltantes)
+      if (f)
+        e.push(
+          `Stock insuficiente de ${f.p.nombre}: quedan ${fmtNumber(f.p.stock ?? 0)} u.`,
+        );
+    if (consigCli && !consigCli.length)
+      e.push(
+        `${cli?.nombre ?? "El cliente"} no tiene mercadería en consignación.`,
+      );
     for (const x of excedidosConsig)
-      e.push(`${x.p!.nombre}: ${cli?.nombre ?? "el cliente"} tiene ${x.pendiente} u consignadas y cargaste ${x.pedido}.`);
+      e.push(
+        `${x.p!.nombre}: ${cli?.nombre ?? "el cliente"} tiene ${x.pendiente} u consignadas y cargaste ${x.pedido}.`,
+      );
     if (regla.consig === "entregar" && rendirAntesDe && rendirAntesDe < fecha)
       e.push("El plazo para rendir no puede ser anterior a la entrega.");
     if (esVenta && comprobante === "externa") {
       e.push(...erroresLocales(externa));
       if (Number(externa.puntoVenta) === puntoVentaSistema)
-        e.push(`El punto de venta ${String(puntoVentaSistema).padStart(5, "0")} es el del sistema: revisá el número.`);
-      if (avisoExterna && !confirmaTipo) e.push(`${avisoExterna} Si es así, marcá "Es correcto igual".`);
+        e.push(
+          `El punto de venta ${String(puntoVentaSistema).padStart(5, "0")} es el del sistema: revisá el número.`,
+        );
+      if (avisoExterna && !confirmaTipo)
+        e.push(`${avisoExterna} Si es así, marcá "Es correcto igual".`);
     }
     return e;
   }
@@ -384,7 +475,8 @@ export function MovimientoForm({
         pdfPath = await subirPdfExterna(externa.pdf);
       } catch (err) {
         setSaving(false);
-        const m = err instanceof Error ? err.message : "No se pudo subir el PDF.";
+        const m =
+          err instanceof Error ? err.message : "No se pudo subir el PDF.";
         setError(m);
         toast.error(m);
         return;
@@ -394,7 +486,8 @@ export function MovimientoForm({
     const res = await crearMovimiento({
       tipo,
       fecha,
-      rendirAntesDe: regla.consig === "entregar" ? rendirAntesDe || plazoSugerido : "",
+      rendirAntesDe:
+        regla.consig === "entregar" ? rendirAntesDe || plazoSugerido : "",
       clienteId: usarNuevo ? "__new__" : clienteId || "",
       prospectoId: vaAProspecto ? prospectoId : "",
       nuevoCliente:
@@ -407,6 +500,8 @@ export function MovimientoForm({
       medioPago: regla.pideMedioPago ? medioPago : null,
       loteId: tipo === "ajuste" ? loteId || "" : "",
       observaciones: obs || "",
+      envioCobradoBruto: esVenta ? envio.precioBruto : 0,
+      envioDescripcion: esVenta ? envioDesc : null,
       items: items.map((i) => ({
         productoId: i.productoId,
         cantidad: Number(i.cantidad || 0),
@@ -460,14 +555,20 @@ export function MovimientoForm({
         <div className="grid gap-1.5">
           <Label className="text-xs">Tipo *</Label>
           <Select
-            items={TIPOS_MANUAL.filter(t=>t!=="ajuste").map((t) => ({ label: TIPO_LABEL[t], value: t }))}
-            value={tipoElegido?tipo:null}
+            items={TIPOS_MANUAL.filter((t) => t !== "ajuste").map((t) => ({
+              label: TIPO_LABEL[t],
+              value: t,
+            }))}
+            value={tipoElegido ? tipo : null}
             onValueChange={(v) => {
               const nuevo = (v as TipoManual) ?? "venta";
               setTipo(nuevo);
               setTipoElegido(true);
               // Venta: default "Consumidor final" (D-37); el resto arranca sin cliente.
-              const def = llevaFacturacion(nuevo) && reglaDe(nuevo).tercero !== "ninguno" ? (consumidorFinal ?? null) : null;
+              const def =
+                llevaFacturacion(nuevo) && reglaDe(nuevo).tercero !== "ninguno"
+                  ? (consumidorFinal ?? null)
+                  : null;
               setClienteId(def?.id ?? "");
               setClienteTexto(def?.nombre ?? "");
             }}
@@ -476,7 +577,7 @@ export function MovimientoForm({
               <SelectValue placeholder="Elegí el tipo" />
             </SelectTrigger>
             <SelectContent>
-              {TIPOS_MANUAL.filter(t=>t!=="ajuste").map((t) => (
+              {TIPOS_MANUAL.filter((t) => t !== "ajuste").map((t) => (
                 <SelectItem key={t} value={t}>
                   {TIPO_LABEL[t]}
                 </SelectItem>
@@ -486,7 +587,11 @@ export function MovimientoForm({
         </div>
         <div className="grid gap-1.5">
           <Label className="text-xs">Fecha *</Label>
-          <Input type="date" value={fecha} onChange={(e) => setFecha(e.target.value)} />
+          <Input
+            type="date"
+            value={fecha}
+            onChange={(e) => setFecha(e.target.value)}
+          />
         </div>
         {regla.pideMedioPago ? (
           <div className="grid gap-1.5">
@@ -497,7 +602,9 @@ export function MovimientoForm({
                 value: m,
               }))}
               value={medioPago}
-              onValueChange={(v) => setMedioPago((v as MedioPago) ?? "efectivo")}
+              onValueChange={(v) =>
+                setMedioPago((v as MedioPago) ?? "efectivo")
+              }
             >
               <SelectTrigger className="w-full">
                 <SelectValue />
@@ -511,7 +618,8 @@ export function MovimientoForm({
               </SelectContent>
             </Select>
             <span className="text-[11px] text-muted-foreground">
-              Con el módulo Cobranzas pasa a &ldquo;Cobrado ahora / Pendiente de cobro&rdquo;.
+              Con el módulo Cobranzas pasa a &ldquo;Cobrado ahora / Pendiente de
+              cobro&rdquo;.
             </span>
           </div>
         ) : null}
@@ -528,12 +636,19 @@ export function MovimientoForm({
                   </>
                 ) : (
                   <>
-                    Cliente / destino <span className="font-normal text-muted-foreground">(opcional)</span>
+                    Cliente / destino{" "}
+                    <span className="font-normal text-muted-foreground">
+                      (opcional)
+                    </span>
                   </>
                 )}
               </Label>
               {clienteId === NUEVO_CLI ? (
-                <Input value="＋ Cliente nuevo" readOnly className="bg-muted/40" />
+                <Input
+                  value="＋ Cliente nuevo"
+                  readOnly
+                  className="bg-muted/40"
+                />
               ) : (
                 <>
                   <Input
@@ -545,7 +660,12 @@ export function MovimientoForm({
                   <datalist id={listaId}>
                     {clientes.map((c) => (
                       <option key={c.id} value={c.nombre}>
-                        {[c.razonSocial !== c.nombre ? c.razonSocial : null, c.docNumero ? fmtDoc(c.docTipo ?? "", c.docNumero) : null]
+                        {[
+                          c.razonSocial !== c.nombre ? c.razonSocial : null,
+                          c.docNumero
+                            ? fmtDoc(c.docTipo ?? "", c.docNumero)
+                            : null,
+                        ]
                           .filter(Boolean)
                           .join(" · ")}
                       </option>
@@ -558,7 +678,10 @@ export function MovimientoForm({
               <>
                 <div className="grid gap-1.5">
                   <Label className="text-xs">Nombre del cliente nuevo *</Label>
-                  <Input value={nuevoNombre} onChange={(e) => setNuevoNombre(e.target.value)} />
+                  <Input
+                    value={nuevoNombre}
+                    onChange={(e) => setNuevoNombre(e.target.value)}
+                  />
                 </div>
                 <div className="grid gap-1.5">
                   <Label className="text-xs">Tipo *</Label>
@@ -572,7 +695,11 @@ export function MovimientoForm({
                       const t = v ?? "particular";
                       setNuevoTipo(t);
                       if (!regla.pidePrecio) return;
-                      recalcularPreciosAuto((TIPOS_CLIENTE_MAYORISTA as readonly string[]).includes(t));
+                      recalcularPreciosAuto(
+                        (TIPOS_CLIENTE_MAYORISTA as readonly string[]).includes(
+                          t,
+                        ),
+                      );
                     }}
                   >
                     <SelectTrigger className="w-full">
@@ -591,7 +718,10 @@ export function MovimientoForm({
             ) : vaAProspecto && prospectos.length ? (
               <div className="grid gap-1.5">
                 <Label className="text-xs">
-                  Prospecto del seguimiento <span className="font-normal text-muted-foreground">(opcional)</span>
+                  Prospecto del seguimiento{" "}
+                  <span className="font-normal text-muted-foreground">
+                    (opcional)
+                  </span>
                 </Label>
                 <select
                   className="h-9 w-full rounded-lg border bg-background px-2 text-sm"
@@ -612,7 +742,8 @@ export function MovimientoForm({
           {/* Chips del cliente: condición IVA + tipo de factura, condición de pago, doc y mail. */}
           {clienteId === NUEVO_CLI ? (
             <p className="text-xs text-muted-foreground">
-              Alta rápida: completá los datos fiscales en Clientes antes de facturar.{" "}
+              Alta rápida: completá los datos fiscales en Clientes antes de
+              facturar.{" "}
               <button
                 type="button"
                 className="underline"
@@ -626,13 +757,25 @@ export function MovimientoForm({
             </p>
           ) : cli ? (
             <div className="flex flex-wrap items-center gap-1.5 text-xs">
-              <Badge variant={cli.condicionIva === "responsable_inscripto" ? "default" : "secondary"}>
+              <Badge
+                variant={
+                  cli.condicionIva === "responsable_inscripto"
+                    ? "default"
+                    : "secondary"
+                }
+              >
                 {CONDICION_IVA_LABEL[condIva]} · Fact. {tipoFact}
               </Badge>
               <Badge variant="secondary">
-                {cli.condicionPago === "cta_cte" ? `Cuenta corriente${cli.plazoDias ? ` · ${cli.plazoDias} d` : ""}` : "Contado"}
+                {cli.condicionPago === "cta_cte"
+                  ? `Cuenta corriente${cli.plazoDias ? ` · ${cli.plazoDias} d` : ""}`
+                  : "Contado"}
               </Badge>
-              {cli.docNumero ? <span className="text-muted-foreground">{fmtDoc(cli.docTipo ?? "", cli.docNumero)}</span> : null}
+              {cli.docNumero ? (
+                <span className="text-muted-foreground">
+                  {fmtDoc(cli.docTipo ?? "", cli.docNumero)}
+                </span>
+              ) : null}
               {cli.mail ? (
                 <span className="text-muted-foreground">· {cli.mail}</span>
               ) : (
@@ -641,7 +784,9 @@ export function MovimientoForm({
             </div>
           ) : clienteTexto.trim() ? (
             <p className="text-xs">
-              <span className="text-destructive">No coincide con ningún cliente.</span>{" "}
+              <span className="text-destructive">
+                No coincide con ningún cliente.
+              </span>{" "}
               <button
                 type="button"
                 className="font-medium text-primary underline"
@@ -665,20 +810,24 @@ export function MovimientoForm({
 
       {regla.consig === "entregar" ? (
         <div className="grid max-w-xs gap-1.5">
-          <Label className="text-xs">Rendir antes de ({plazoConsignacion} días por defecto)</Label>
+          <Label className="text-xs">
+            Rendir antes de ({plazoConsignacion} días por defecto)
+          </Label>
           <Input
             type="date"
             value={rendirAntesDe || plazoSugerido}
             onChange={(e) => setRendirAntesDe(e.target.value)}
           />
-          <p className="text-xs text-muted-foreground">Al guardar se genera el remito (lo ves en Consignaciones).</p>
+          <p className="text-xs text-muted-foreground">
+            Al guardar se genera el remito (lo ves en Consignaciones).
+          </p>
         </div>
       ) : null}
 
       {consigCli && !consigCli.length ? (
         <p className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-          ⚠️ {cli?.nombre} no tiene mercadería en consignación. Para rendir una visita completa usá{" "}
-          <b>Consignaciones → Rendir</b>.
+          ⚠️ {cli?.nombre} no tiene mercadería en consignación. Para rendir una
+          visita completa usá <b>Consignaciones → Rendir</b>.
         </p>
       ) : null}
 
@@ -705,7 +854,9 @@ export function MovimientoForm({
       ) : null}
 
       <div className="rounded-lg border bg-muted/30 p-3 text-sm">
-        <span className="text-xs font-semibold uppercase text-muted-foreground">Impacto en el reporte:</span>{" "}
+        <span className="text-xs font-semibold uppercase text-muted-foreground">
+          Impacto en el reporte:
+        </span>{" "}
         <Badge variant="secondary">{IMPACTO_LABEL[regla.impacto]}</Badge>
       </div>
 
@@ -723,7 +874,9 @@ export function MovimientoForm({
                 key={o.k}
                 className={cn(
                   "flex cursor-pointer gap-2 rounded-lg border p-3",
-                  comprobante === o.k ? "border-primary bg-primary/5" : "bg-muted/20",
+                  comprobante === o.k
+                    ? "border-primary bg-primary/5"
+                    : "bg-muted/20",
                 )}
               >
                 <input
@@ -743,7 +896,11 @@ export function MovimientoForm({
 
           {comprobante === "externa" ? (
             <>
-              <CamposExterna datos={externa} onChange={setExterna} puntoVentaSistema={puntoVentaSistema} />
+              <CamposExterna
+                datos={externa}
+                onChange={setExterna}
+                puntoVentaSistema={puntoVentaSistema}
+              />
               {avisoExterna ? (
                 <label className="flex items-start gap-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
                   <input
@@ -771,27 +928,37 @@ export function MovimientoForm({
                     : "bg-muted/30",
                 )}
               >
-                {riSinDomicilio ? "⚠️ " : "🧾 "}Se emitirá <b>Factura {tipoFact}</b> a {cli.nombre} (
-                {CONDICION_IVA_LABEL[condIva]}) por <b>{fmtMoney(resumen.conIva)}</b> (neto {fmtMoney(resumen.ing)} + IVA{" "}
-                {fmtMoney(resumen.ivaDebito)}).
+                {riSinDomicilio ? "⚠️ " : "🧾 "}Se emitirá{" "}
+                <b>Factura {tipoFact}</b> a {cli.nombre} (
+                {CONDICION_IVA_LABEL[condIva]}) por{" "}
+                <b>{fmtMoney(resumen.conIva)}</b> (neto {fmtMoney(resumen.ing)}{" "}
+                + IVA {fmtMoney(resumen.ivaDebito)}).
                 {riSinDomicilio ? (
                   <>
                     {" "}
-                    <b>Falta el domicilio fiscal</b>: la venta se puede crear, pero no va a dejar facturar hasta
-                    completarlo en Clientes.
+                    <b>Falta el domicilio fiscal</b>: la venta se puede crear,
+                    pero no va a dejar facturar hasta completarlo en Clientes.
                   </>
                 ) : null}
-                {!cli.mail ? <> No tiene mail: la factura va a quedar &ldquo;Sin mail&rdquo;.</> : null}
+                {!cli.mail ? (
+                  <>
+                    {" "}
+                    No tiene mail: la factura va a quedar &ldquo;Sin
+                    mail&rdquo;.
+                  </>
+                ) : null}
               </p>
             ) : comprobante === "externa" ? (
               <p className="rounded-md border bg-muted/30 px-3 py-2 text-xs">
-                🧾 {cli.nombre} es {CONDICION_IVA_LABEL[condIva]}: corresponde <b>Factura {tipoFact}</b>. Contabilidad
-                registra el IVA débito igual que una factura del sistema.
+                🧾 {cli.nombre} es {CONDICION_IVA_LABEL[condIva]}: corresponde{" "}
+                <b>Factura {tipoFact}</b>. Contabilidad registra el IVA débito
+                igual que una factura del sistema.
               </p>
             ) : (
               <p className="rounded-md border bg-muted/30 px-3 py-2 text-xs">
-                🗂 Sin comprobante: ingreso neto {fmtMoney(resumen.ing)} en Reportes; en Contabilidad{" "}
-                <b>no genera IVA débito</b>. Se puede volver a pendiente desde la lista.
+                🗂 Sin comprobante: ingreso neto {fmtMoney(resumen.ing)} en
+                Reportes; en Contabilidad <b>no genera IVA débito</b>. Se puede
+                volver a pendiente desde la lista.
               </p>
             )
           ) : null}
@@ -826,17 +993,23 @@ export function MovimientoForm({
         <div
           className={cn(
             "hidden gap-2 text-[11px] font-semibold uppercase text-muted-foreground sm:grid",
-            regla.pidePrecio ? "sm:grid-cols-[1fr_6rem_6rem_8rem_7rem_7rem_auto]" : "sm:grid-cols-[1fr_6rem_6rem_auto]",
+            regla.pidePrecio
+              ? "sm:grid-cols-[1fr_6rem_6rem_8rem_7rem_7rem_auto]"
+              : "sm:grid-cols-[1fr_6rem_6rem_auto]",
           )}
         >
           <span>Producto</span>
-          <span className="text-right">{consigCli ? "Consignado" : "Stock disp."}</span>
+          <span className="text-right">
+            {consigCli ? "Consignado" : "Stock disp."}
+          </span>
           <span>Cantidad</span>
           {regla.pidePrecio ? (
             <>
               <span>Precio neto / u</span>
               <span>Con IVA / u</span>
-              <span className="text-right">Subtotal {tipoFact === "A" || !esVenta ? "neto" : "con IVA"}</span>
+              <span className="text-right">
+                Subtotal {tipoFact === "A" || !esVenta ? "neto" : "con IVA"}
+              </span>
             </>
           ) : null}
           <span />
@@ -855,13 +1028,16 @@ export function MovimientoForm({
             precioBruto: Number(it.bruto) || 0,
             ancla: it.ancla,
           };
-          const subtotal = tipoFact === "A" || !esVenta ? renglonNeto(ip) : renglonBruto(ip);
+          const subtotal =
+            tipoFact === "A" || !esVenta ? renglonNeto(ip) : renglonBruto(ip);
           return (
             <div
               key={it.key}
               className={cn(
                 "grid items-center gap-2",
-                regla.pidePrecio ? "sm:grid-cols-[1fr_6rem_6rem_8rem_7rem_7rem_auto]" : "sm:grid-cols-[1fr_6rem_6rem_auto]",
+                regla.pidePrecio
+                  ? "sm:grid-cols-[1fr_6rem_6rem_8rem_7rem_7rem_auto]"
+                  : "sm:grid-cols-[1fr_6rem_6rem_auto]",
               )}
             >
               <Select
@@ -869,14 +1045,18 @@ export function MovimientoForm({
                 value={it.productoId || null}
                 onValueChange={(v) => {
                   const productoId = v ?? "";
-                  const esMayorista = (TIPOS_CLIENTE_MAYORISTA as readonly string[]).includes(
-                    tipoClienteActual() ?? "",
-                  );
+                  const esMayorista = (
+                    TIPOS_CLIENTE_MAYORISTA as readonly string[]
+                  ).includes(tipoClienteActual() ?? "");
                   const sugerido =
-                    regla.pidePrecio && it.precioAuto && productoId ? precioSugerido(productoId, esMayorista) : null;
+                    regla.pidePrecio && it.precioAuto && productoId
+                      ? precioSugerido(productoId, esMayorista)
+                      : null;
                   setItem(it.key, {
                     productoId,
-                    ...(sugerido != null ? parPrecio("neto", String(sugerido)) : {}),
+                    ...(sugerido != null
+                      ? parPrecio("neto", String(sugerido))
+                      : {}),
                   });
                 }}
               >
@@ -894,9 +1074,17 @@ export function MovimientoForm({
               <span
                 className={cn(
                   "text-right text-xs tabular-nums",
-                  sinStock ? "font-semibold text-destructive" : "text-muted-foreground",
+                  sinStock
+                    ? "font-semibold text-destructive"
+                    : "text-muted-foreground",
                 )}
-                title={consigCli ? "Pendiente en el cliente" : restaDeposito ? "Stock en depósito" : "No baja del depósito"}
+                title={
+                  consigCli
+                    ? "Pendiente en el cliente"
+                    : restaDeposito
+                      ? "Stock en depósito"
+                      : "No baja del depósito"
+                }
               >
                 {consigCli
                   ? `${fmtNumber(pendienteDe(it.productoId))} u`
@@ -918,30 +1106,60 @@ export function MovimientoForm({
                     type="number"
                     step="any"
                     placeholder="Neto / u"
-                    autoFocus={idx === 0 && !copiarDe && campoPrincipal === "neto"}
-                    className={cn(it.ancla !== "neto" && "text-muted-foreground")}
-                    title={it.ancla === "neto" ? "Precio tipeado (manda)" : "Derivado del precio con IVA"}
+                    autoFocus={
+                      idx === 0 && !copiarDe && campoPrincipal === "neto"
+                    }
+                    className={cn(
+                      it.ancla !== "neto" && "text-muted-foreground",
+                    )}
+                    title={
+                      it.ancla === "neto"
+                        ? "Precio tipeado (manda)"
+                        : "Derivado del precio con IVA"
+                    }
                     value={it.precio}
-                    onChange={(e) => setItem(it.key, { ...parPrecio("neto", e.target.value), precioAuto: false })}
+                    onChange={(e) =>
+                      setItem(it.key, {
+                        ...parPrecio("neto", e.target.value),
+                        precioAuto: false,
+                      })
+                    }
                   />
                   <Input
                     type="number"
                     step="any"
                     placeholder="Con IVA / u"
-                    autoFocus={idx === 0 && !copiarDe && campoPrincipal === "bruto"}
-                    className={cn(it.ancla !== "bruto" && "text-muted-foreground")}
-                    title={it.ancla === "bruto" ? "Precio tipeado (manda)" : "Derivado del neto"}
+                    autoFocus={
+                      idx === 0 && !copiarDe && campoPrincipal === "bruto"
+                    }
+                    className={cn(
+                      it.ancla !== "bruto" && "text-muted-foreground",
+                    )}
+                    title={
+                      it.ancla === "bruto"
+                        ? "Precio tipeado (manda)"
+                        : "Derivado del neto"
+                    }
                     value={it.bruto}
-                    onChange={(e) => setItem(it.key, { ...parPrecio("bruto", e.target.value), precioAuto: false })}
+                    onChange={(e) =>
+                      setItem(it.key, {
+                        ...parPrecio("bruto", e.target.value),
+                        precioAuto: false,
+                      })
+                    }
                   />
-                  <span className="text-right text-sm tabular-nums">{subtotal ? fmtMoney(subtotal) : "—"}</span>
+                  <span className="text-right text-sm tabular-nums">
+                    {subtotal ? fmtMoney(subtotal) : "—"}
+                  </span>
                 </>
               ) : null}
               {items.length > 1 ? (
                 <button
                   type="button"
                   className="text-xs text-destructive underline"
-                  onClick={() => setItems((is) => is.filter((x) => x.key !== it.key))}
+                  onClick={() =>
+                    setItems((is) => is.filter((x) => x.key !== it.key))
+                  }
                 >
                   Quitar {idx + 1}
                 </button>
@@ -953,29 +1171,77 @@ export function MovimientoForm({
         })}
         {regla.pidePrecio ? (
           <p className="text-[11px] text-muted-foreground">
-            Se puede cargar el neto o el precio con IVA (lo que paga el cliente): el que escribís manda y el otro se
-            calcula. En Factura B / C el renglón va con IVA y el total es la suma de los renglones.
+            Se puede cargar el neto o el precio con IVA (lo que paga el
+            cliente): el que escribís manda y el otro se calcula. En Factura B /
+            C el renglón va con IVA y el total es la suma de los renglones.
           </p>
         ) : null}
       </div>
 
       <div className="grid gap-1.5">
+        {esVenta && (
+          <section className="mb-4 rounded-xl border p-4">
+            <h3 className="mb-3 font-semibold">Envío cobrado al cliente</h3>
+            <div className="grid gap-3 sm:grid-cols-3">
+              <label className="text-xs">
+                Descripción
+                <Input
+                  value={envioDesc}
+                  onChange={(e) => setEnvioDesc(e.target.value)}
+                />
+              </label>
+              <label className="text-xs">
+                Envío neto
+                <MoneyInput
+                  value={envio.precioNeto}
+                  onChange={(n) =>
+                    setEnvio(completarPrecio({ precioNeto: n, ancla: "neto" }))
+                  }
+                />
+              </label>
+              <label className="text-xs">
+                Envío con IVA
+                <MoneyInput
+                  value={envio.precioBruto}
+                  onChange={(n) =>
+                    setEnvio(
+                      completarPrecio({ precioBruto: n, ancla: "bruto" }),
+                    )
+                  }
+                />
+              </label>
+            </div>
+          </section>
+        )}
         <Label className="text-xs">Observaciones</Label>
-        <Textarea rows={2} value={obs} onChange={(e) => setObs(e.target.value)} />
+        <Textarea
+          rows={2}
+          value={obs}
+          onChange={(e) => setObs(e.target.value)}
+        />
       </div>
 
       {/* Avisos: condición de pago (avisa, no bloquea — D-28) y stock (bloquea). */}
       <div className="space-y-2">
-        {regla.pideMedioPago && cli && medioPago === "credito" && cli.condicionPago === "contado" ? (
+        {regla.pideMedioPago &&
+        cli &&
+        medioPago === "credito" &&
+        cli.condicionPago === "contado" ? (
           <p className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
-            ⚠️ <b>{cli.nombre} es cliente de contado</b> y estás cargando la venta a cuenta corriente. El sistema no lo
-            impide: solo avisa. Si pasa seguido, cambiá su condición de pago en Clientes.
+            ⚠️ <b>{cli.nombre} es cliente de contado</b> y estás cargando la
+            venta a cuenta corriente. El sistema no lo impide: solo avisa. Si
+            pasa seguido, cambiá su condición de pago en Clientes.
           </p>
         ) : null}
-        {regla.pideMedioPago && cli && cli.condicionPago === "cta_cte" && medioPago !== "credito" ? (
+        {regla.pideMedioPago &&
+        cli &&
+        cli.condicionPago === "cta_cte" &&
+        medioPago !== "credito" ? (
           <p className="rounded-md border bg-muted/30 px-3 py-2 text-xs">
-            ℹ️ {cli.nombre} tiene cuenta corriente{cli.plazoDias ? ` a ${cli.plazoDias} días` : ""}, pero esta venta se
-            cobra por {MEDIO_PAGO_LABEL[medioPago].toLowerCase()}. Está bien, solo para que lo veas.
+            ℹ️ {cli.nombre} tiene cuenta corriente
+            {cli.plazoDias ? ` a ${cli.plazoDias} días` : ""}, pero esta venta
+            se cobra por {MEDIO_PAGO_LABEL[medioPago].toLowerCase()}. Está bien,
+            solo para que lo veas.
           </p>
         ) : null}
         {faltantes.map((f) =>
@@ -984,8 +1250,8 @@ export function MovimientoForm({
               key={f.p.id}
               className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
             >
-              ⛔ <b>Stock insuficiente</b>: quedan {fmtNumber(f.p.stock ?? 0)} u de {f.p.nombre} y cargaste{" "}
-              {fmtNumber(f.pedido)}.
+              ⛔ <b>Stock insuficiente</b>: quedan {fmtNumber(f.p.stock ?? 0)} u
+              de {f.p.nombre} y cargaste {fmtNumber(f.pedido)}.
             </p>
           ) : null,
         )}
@@ -998,17 +1264,29 @@ export function MovimientoForm({
               Ingreso neto: <b>{fmtMoney(resumen.ing)}</b>
             </span>
             <span className="text-muted-foreground">
-              con IVA (lo que paga el cliente): <b className="text-foreground">{fmtMoney(resumen.conIva)}</b>
+              con IVA (lo que paga el cliente):{" "}
+              <b className="text-foreground">{fmtMoney(resumen.conIva)}</b>
             </span>
             <span className="text-muted-foreground">
               IVA débito:{" "}
-              <b className="text-foreground">{comprobante === "sin_comprobante" ? "—" : fmtMoney(resumen.ivaDebito)}</b>
+              <b className="text-foreground">
+                {comprobante === "sin_comprobante"
+                  ? "—"
+                  : fmtMoney(resumen.ivaDebito)}
+              </b>
             </span>
             <span>
               Costo (PPP): <b>{fmtMoney(resumen.costo)}</b>
             </span>
             <span>
-              Contribución: <b className={resumen.contribucion < 0 ? "text-destructive" : undefined}>{fmtMoney(resumen.contribucion)}</b>
+              Contribución:{" "}
+              <b
+                className={
+                  resumen.contribucion < 0 ? "text-destructive" : undefined
+                }
+              >
+                {fmtMoney(resumen.contribucion)}
+              </b>
             </span>
           </>
         ) : (
@@ -1031,17 +1309,25 @@ export function MovimientoForm({
         <Button type="submit" disabled={saving}>
           {saving ? "Creando…" : "Crear movimiento"}
         </Button>
-        <Button type="button" variant="ghost" onClick={() => router.push("/movimientos")}>
+        <Button
+          type="button"
+          variant="ghost"
+          onClick={() => router.push("/movimientos")}
+        >
           Cancelar
         </Button>
         {esVenta ? (
           <span className="text-xs text-muted-foreground">
-            La factura nunca se emite desde acá: siempre es un paso aparte, con confirmación.
+            La factura nunca se emite desde acá: siempre es un paso aparte, con
+            confirmación.
           </span>
         ) : null}
       </div>
 
-      <Dialog open={dialogo !== null} onOpenChange={(o) => !o && setDialogo(null)}>
+      <Dialog
+        open={dialogo !== null}
+        onOpenChange={(o) => !o && setDialogo(null)}
+      >
         <DialogContent className="sm:max-w-md">
           {dialogo?.tipo === "errores" ? (
             <>
@@ -1062,9 +1348,10 @@ export function MovimientoForm({
               <DialogHeader>
                 <DialogTitle>¿Es una venta a $ 0?</DialogTitle>
                 <DialogDescription>
-                  No cargaste precio. Si es un regalo, una muestra o una presentación comercial, conviene registrarlo
-                  como <b>Presentación</b>: baja stock y va a gasto comercial, sin inflar las unidades vendidas ni
-                  dejar una venta sin cobrar.
+                  No cargaste precio. Si es un regalo, una muestra o una
+                  presentación comercial, conviene registrarlo como{" "}
+                  <b>Presentación</b>: baja stock y va a gasto comercial, sin
+                  inflar las unidades vendidas ni dejar una venta sin cobrar.
                 </DialogDescription>
               </DialogHeader>
               <DialogFooter className="gap-2">

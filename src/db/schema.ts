@@ -611,17 +611,28 @@ export const stockLotes = pgTable(
 export const movimientos = pgTable("movimientos", {
   id: uuid("id").primaryKey().defaultRandom(),
   fecha: date("fecha").notNull().defaultNow(),
+  envioCobradoBruto: money("envio_cobrado_bruto"),
+  envioCobradoNeto: money("envio_cobrado_neto"),
+  envioDescripcion: text("envio_descripcion"),
+  envioCostoTienda: numeric("envio_costo_tienda", { precision: 14, scale: 2 }),
+  envioOrigen: text("envio_origen"),
+  tiendanubeTotal: numeric("tiendanube_total", { precision: 14, scale: 2 }),
   cobrado: money("cobrado"),
   vence: date("vence"),
   estadoCobro: text("estado_cobro").notNull().default("pendiente"),
   tipo: tipoMovimiento("tipo").notNull(),
   conteoId: uuid("conteo_id").references((): AnyPgColumn => conteosStock.id),
   /** Adenda v1.12: venta / devolución generada por una rendición de consignación. */
-  rendicionId: uuid("rendicion_id").references((): AnyPgColumn => rendicionesConsignacion.id),
+  rendicionId: uuid("rendicion_id").references(
+    (): AnyPgColumn => rendicionesConsignacion.id,
+  ),
   /** Destino prospecto de un Tester / Presentación (adenda v1.13 §6, D-96). */
-  prospectoId: uuid("prospecto_id").references((): AnyPgColumn => prospectos.id, {
-    onDelete: "set null",
-  }),
+  prospectoId: uuid("prospecto_id").references(
+    (): AnyPgColumn => prospectos.id,
+    {
+      onDelete: "set null",
+    },
+  ),
   clienteId: uuid("cliente_id").references(() => clientes.id, {
     onDelete: "set null",
   }),
@@ -684,6 +695,7 @@ export const movimientoItems = pgTable("movimiento_items", {
     .references(() => productos.id, { onDelete: "restrict" }),
   /** Puede ser negativa en ajuste. */
   cantidad: integer("cantidad").notNull(),
+  tipoItem: text("tipo_item").notNull().default("PRODUCTO"),
   /** Precio de venta por unidad, SIN IVA (spec v1.2 §1.5). */
   precioNeto: numeric("precio_neto", { precision: 14, scale: 2 }),
   /** Precio por unidad CON IVA (adenda v1.7). Se guardan los dos; `precioAncla`
@@ -712,14 +724,18 @@ export const remitos = pgTable(
     clienteId: uuid("cliente_id")
       .notNull()
       .references(() => clientes.id, { onDelete: "restrict" }),
-    movimientoId: uuid("movimiento_id").references(() => movimientos.id, { onDelete: "set null" }),
+    movimientoId: uuid("movimiento_id").references(() => movimientos.id, {
+      onDelete: "set null",
+    }),
     rendirAntesDe: date("rendir_antes_de").notNull(),
     observaciones: text("observaciones"),
     /** JSON [{producto, sku, lote, vencimiento, cantidad}] congelado al emitir. */
     lineas: text("lineas").notNull(),
     enviadoA: text("enviado_a"),
     enviadoEn: timestamp("enviado_en", { withTimezone: true }),
-    creadoPor: uuid("creado_por").references(() => perfiles.id, { onDelete: "set null" }),
+    creadoPor: uuid("creado_por").references(() => perfiles.id, {
+      onDelete: "set null",
+    }),
     ...timestamps,
   },
   (t) => [uniqueIndex("remitos_pv_numero").on(t.puntoVenta, t.numero)],
@@ -731,15 +747,26 @@ export const rendicionesConsignacion = pgTable("rendiciones_consignacion", {
     .notNull()
     .references(() => clientes.id, { onDelete: "restrict" }),
   fecha: date("fecha").notNull(),
-  usuarioId: uuid("usuario_id").references(() => perfiles.id, { onDelete: "set null" }),
+  usuarioId: uuid("usuario_id").references(() => perfiles.id, {
+    onDelete: "set null",
+  }),
   /** "despues" | "efectivo" | "transferencia" */
   cobro: text("cobro").notNull(),
   /** "sistema" | "externa" | "sin_comprobante" (sin ventas: null) */
   comprobante: text("comprobante"),
   nuevoPlazo: date("nuevo_plazo"),
-  ventaMovimientoId: uuid("venta_movimiento_id").references(() => movimientos.id, { onDelete: "set null" }),
-  devolucionMovimientoId: uuid("devolucion_movimiento_id").references(() => movimientos.id, { onDelete: "set null" }),
-  reciboId: uuid("recibo_id").references((): AnyPgColumn => documentosTesoreria.id, { onDelete: "set null" }),
+  ventaMovimientoId: uuid("venta_movimiento_id").references(
+    () => movimientos.id,
+    { onDelete: "set null" },
+  ),
+  devolucionMovimientoId: uuid("devolucion_movimiento_id").references(
+    () => movimientos.id,
+    { onDelete: "set null" },
+  ),
+  reciboId: uuid("recibo_id").references(
+    (): AnyPgColumn => documentosTesoreria.id,
+    { onDelete: "set null" },
+  ),
   unidadesVendidas: integer("unidades_vendidas").notNull().default(0),
   unidadesDevueltas: integer("unidades_devueltas").notNull().default(0),
   noAptas: integer("no_aptas").notNull().default(0),
@@ -756,7 +783,9 @@ export const configuracionConsignacion = pgTable("configuracion_consignacion", {
   remitoTipo: text("remito_tipo").notNull().default("X"),
   remitoLeyenda: text("remito_leyenda")
     .notNull()
-    .default("Mercadería entregada en consignación. No constituye venta. Sujeta a rendición antes del {fecha}."),
+    .default(
+      "Mercadería entregada en consignación. No constituye venta. Sujeta a rendición antes del {fecha}.",
+    ),
 });
 
 export const movimientoItemLotes = pgTable("movimiento_item_lotes", {
@@ -917,6 +946,7 @@ export const integraciones = pgTable("integraciones", {
  * su motivo, visible en /tiendanube y en Inicio.
  */
 export const pedidosTiendanube = pgTable("pedidos_tiendanube", {
+  pedidoJson: text("pedido_json"),
   id: uuid("id").primaryKey().defaultRandom(),
   /** id interno de Tienda Nube (el del webhook). */
   orderId: text("order_id").notNull().unique(),
@@ -963,6 +993,7 @@ export const facturas = pgTable(
     clienteId: uuid("cliente_id").references(() => clientes.id),
     clienteSnapshot: text("cliente_snapshot"),
     itemsJson: text("items_json"),
+    ingresosJson: text("ingresos_json"),
     observaciones: text("observaciones"),
     asientoId: uuid("asiento_id").references(() => asientos.id),
     cobrado: money("cobrado"),
@@ -1602,7 +1633,10 @@ export const prospectos = pgTable(
     /** PROSPECTO | CONTACTADO | MUESTRA | PRESENTACION | PRIMERA_COMPRA | PERDIDO */
     etapa: text("etapa").notNull().default("PROSPECTO"),
     /** Hasta dos ids de etiquetas_seguimiento. */
-    etiquetas: integer("etiquetas").array().notNull().default(sql`{}::integer[]`),
+    etiquetas: integer("etiquetas")
+      .array()
+      .notNull()
+      .default(sql`{}::integer[]`),
     perdidoMotivo: text("perdido_motivo"),
     perdidoEn: date("perdido_en"),
     fechaAlta: date("fecha_alta").notNull(),
@@ -1656,7 +1690,11 @@ export const inicioVistos = pgTable(
     clave: text("clave").notNull(),
     firma: text("firma").notNull(),
     fecha: date("fecha").notNull(),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
   },
-  (t) => [uniqueIndex("inicio_vistos_unico").on(t.usuarioId, t.tipoLinea, t.clave)],
+  (t) => [
+    uniqueIndex("inicio_vistos_unico").on(t.usuarioId, t.tipoLinea, t.clave),
+  ],
 );

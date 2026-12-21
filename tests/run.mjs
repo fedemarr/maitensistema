@@ -34,6 +34,7 @@ const cli = path.resolve("node_modules/tsx/dist/cli.mjs");
       "tiendanube",
       "seguimiento",
       "inicio",
+      "envios",
     ]) {
       await new Promise((resolve, reject) => {
         const test = spawn(

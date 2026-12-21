@@ -134,6 +134,13 @@
       "when": 1797600000000,
       "tag": "0018_inicio_vistos",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1797878062815,
+      "tag": "0019_envio_factura",
+      "breakpoints": true
     }
   ]
 }

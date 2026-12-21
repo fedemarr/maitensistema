@@ -1,5 +1,11 @@
 "use client";
-import { Fecha } from "@/components/gestion/fecha";
+import {
+  itemEnvio,
+  tipoDeItem,
+  TRANSPORTISTAS,
+  validarItemsEnvio,
+  validarTotalTienda,
+} from "./envio";
 import { etiquetaIva } from "@/lib/iva";
 
 import { useState, useTransition } from "react";
@@ -16,7 +22,7 @@ import {
 } from "@/components/ui/dialog";
 import { Campo, Elegir, Tarjeta } from "@/components/gestion/primitives";
 import { MoneyInput } from "@/components/gestion/money-input";
-import { fmtMoney } from "@/lib/format";
+import { fmtMoney,fmtDate } from "@/lib/format";
 import { hoy } from "@/features/tesoreria/schema";
 import {
   completarPrecio,
@@ -59,18 +65,24 @@ export function FormularioFactura({
   const mov = d.ventas.find((v) => v.id === movimientoId),
     ref = d.comprobantes.find((f) => f.id === facturaRefId);
   function itemsVenta(id: string) {
-    return d.items
+    const prods = d.items
       .filter((i) => i.movimientoId === id)
       .map((i) => ({
+        tipoItem: "PRODUCTO" as const,
         productoId: i.productoId,
         descripcion:
           d.productos.find((p) => p.id === i.productoId)?.nombre ?? "Producto",
         cantidad: i.cantidad,
         precioNeto: Number(i.precioNeto),
         precioBruto: Number(i.precioBruto),
-        ancla: i.precioAncla as "neto" | "bruto",
+        ancla: i.precioAncla as "bruto" | "neto",
       }));
+    const v = d.ventas.find((v) => v.id === id);
+    return v && Number(v.envioCobradoBruto) > 0
+      ? [...prods, itemEnvio(v)]
+      : prods;
   }
+
   function itemsFactura(id: string) {
     const f = d.comprobantes.find((f) => f.id === id);
     return f?.itemsJson
@@ -154,6 +166,17 @@ export function FormularioFactura({
     });
   }
   function ejecutar(emitir: boolean) {
+    try {
+      validarItemsEnvio(form.items);
+      if (emitir && form.tipo === "factura")
+        validarTotalTienda(
+          total,
+          d.ventas.find((v) => v.id === form.movimientoId)?.tiendanubeTotal,
+        );
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Revisá el envío.");
+      return;
+    }
     start(async () => {
       try {
         const r = emitir
@@ -303,7 +326,7 @@ export function FormularioFactura({
                     )
                     .map((v) => (
                       <option key={v.id} value={v.id}>
-                        {<Fecha value={v.fecha}/>} ·{" "}
+                        {fmtDate(v.fecha)} ·{" "}
                         {
                           d.clientes.find((c) => c.id === v.clienteId)
                             ?.razonSocial
@@ -409,13 +432,39 @@ export function FormularioFactura({
             key={i}
             className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[1.5fr_80px_130px_130px_auto]"
           >
-            {form.tipo === "factura" && !form.movimientoId ? (
-              <Campo label="Producto o concepto libre">
+            {form.tipo !== "nc" && (!form.movimientoId || !it.productoId) ? (
+              <Campo
+                label={
+                  form.tipo === "factura" && !form.movimientoId
+                    ? "Producto, envío o concepto libre"
+                    : "Envío o concepto libre"
+                }
+              >
                 <Elegir
-                  value={it.productoId ?? ""}
+                  value={
+                    tipoDeItem(it) === "ENVIO"
+                      ? "__envio"
+                      : (it.productoId ?? "")
+                  }
                   onChange={(e) => {
+                    if (e.target.value === "__envio") {
+                      if (
+                        form.items.some(
+                          (x, j) => j !== i && tipoDeItem(x) === "ENVIO",
+                        )
+                      ) {
+                        toast.error("Solo se admite un Envío por comprobante.");
+                        return;
+                      }
+                      cambiarItem(i, {
+                        ...itemEnvio({ envioCobradoBruto: 0 }),
+                        cantidad: 1,
+                      });
+                      return;
+                    }
                     const p = d.productos.find((p) => p.id === e.target.value);
                     cambiarItem(i, {
+                      tipoItem: p ? "PRODUCTO" : "CONCEPTO_LIBRE",
                       productoId: p?.id ?? null,
                       descripcion: p?.nombre ?? "",
                       ...completarPrecio({
@@ -426,13 +475,38 @@ export function FormularioFactura({
                   }}
                 >
                   <option value="">Concepto libre</option>
-                  {d.productos.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.nombre} · {p.stock} en stock
-                    </option>
-                  ))}
+                  <option value="__envio">Envío</option>
+                  {d.productos
+                    .filter(() => form.tipo === "factura" && !form.movimientoId)
+                    .map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.nombre} · {p.stock} en stock
+                      </option>
+                    ))}
                 </Elegir>
-                {!it.productoId && (
+                {tipoDeItem(it) === "ENVIO" && (
+                  <Elegir
+                    aria-label="Transportista"
+                    value={
+                      TRANSPORTISTAS.find(
+                        (t) => it.descripcion === `Envío – ${t}`,
+                      ) ?? ""
+                    }
+                    onChange={(e) =>
+                      cambiarItem(i, {
+                        descripcion: e.target.value
+                          ? `Envío – ${e.target.value}`
+                          : "Envío",
+                      })
+                    }
+                  >
+                    <option value="">Transportista (opcional)</option>
+                    {TRANSPORTISTAS.map((t) => (
+                      <option key={t}>{t}</option>
+                    ))}
+                  </Elegir>
+                )}
+                {!it.productoId && tipoDeItem(it) !== "ENVIO" && (
                   <Input
                     placeholder="Descripción (ej.: Flete)"
                     value={it.descripcion}
@@ -460,7 +534,8 @@ export function FormularioFactura({
               <MoneyInput
                 value={it.cantidad}
                 disabled={
-                  Boolean(form.movimientoId) ||
+                  tipoDeItem(it) === "ENVIO" ||
+                  (Boolean(form.movimientoId) && Boolean(it.productoId)) ||
                   (form.tipo === "nc" && form.alcance === "total")
                 }
                 onChange={(n) => cambiarItem(i, { cantidad: n })}
@@ -470,7 +545,7 @@ export function FormularioFactura({
               <MoneyInput
                 value={it.precioNeto}
                 disabled={
-                  Boolean(form.movimientoId) ||
+                  (Boolean(form.movimientoId) && Boolean(it.productoId)) ||
                   (form.tipo === "nc" && form.alcance !== "importe")
                 }
                 onChange={(n) =>
@@ -485,7 +560,7 @@ export function FormularioFactura({
               <MoneyInput
                 value={it.precioBruto}
                 disabled={
-                  Boolean(form.movimientoId) ||
+                  (Boolean(form.movimientoId) && Boolean(it.productoId)) ||
                   (form.tipo === "nc" && form.alcance !== "importe")
                 }
                 onChange={(n) =>
@@ -496,12 +571,16 @@ export function FormularioFactura({
                 }
               />
             </Campo>
-            {!form.movimientoId && form.tipo === "factura" && (
+            {!it.productoId && form.tipo !== "nc" && (
               <Button
                 variant="ghost"
-                onClick={() =>
-                  patch({ items: form.items.filter((_, j) => i !== j) })
-                }
+                onClick={() => {
+                  if (tipoDeItem(it) === "ENVIO" && form.movimientoId)
+                    toast.warning(
+                      `La venta tiene envío cobrado por ${fmtMoney(it.precioBruto)}. Si lo eliminás, el total puede no coincidir con lo pagado.`,
+                    );
+                  patch({ items: form.items.filter((_, j) => i !== j) });
+                }}
               >
                 ×
               </Button>
@@ -519,12 +598,12 @@ export function FormularioFactura({
           </Tarjeta>
         ))}
       </div>
-      {form.tipo === "factura" && !form.movimientoId && (
+      {form.tipo !== "nc" && (
         <Button
           variant="outline"
           onClick={() => patch({ items: [...form.items, nuevoItem()] })}
         >
-          + Producto / concepto libre
+          + Producto / envío / concepto libre
         </Button>
       )}
       {form.tipo === "nc" &&
@@ -613,6 +692,14 @@ export function FormularioFactura({
               "Sin mail (cargar en Clientes)"}
             . Con CAE no se edita ni se borra: se corrige con nota de crédito.
           </p>
+          <ul className="mb-3 space-y-1 text-sm">
+            {form.items.map((i, n) => (
+              <li key={n}>
+                {i.cantidad} × {i.descripcion} ·{" "}
+                {fmtMoney(i.cantidad * i.precioBruto)}
+              </li>
+            ))}
+          </ul>
           <div className="flex gap-2">
             <Button disabled={pending} onClick={() => ejecutar(true)}>
               {pending ? "Emitiendo…" : "Confirmar y pedir CAE a ARCA"}

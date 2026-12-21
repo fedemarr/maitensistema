@@ -240,3 +240,39 @@ estados, filtros, comentarios, permisos y avisos pedidos, por lo que se conserva
 `pnpm test` cubre también FEFO, vencimientos, conteo parcial y sin diferencias,
 motivos, permisos, doble confirmación, concurrencia de stock, apertura sin
 duplicación, baja con consignación y migración de pagos/anticipos históricos.
+
+## Envío cobrado al cliente (pedido del 18/12)
+
+La venta guarda el envío en su cabecera; los ítems de producto y su PPP siguen
+separados. Facturación ofrece el tipo fijo ENVIO, con transportista opcional y
+cantidad 1. Funciona para factura nueva/vinculada, ND y NC por ítems o total.
+La cuenta 4.1.3 registra el ingreso por envío al 21 %, según el supuesto del
+pedido; 4.1.2 conserva conceptos libres y 5.1.6 el gasto del transportista.
+Reportes muestra productos, otros ingresos y Logística (ingreso, costo y resultado).
+
+Se verificó contra la API real que `shipping_cost_customer` ya es el importe
+cobrado después de la bonificación: en el pedido 157 devuelve 10.969; en el 158,
+cero. `shipping_cost_owner` se conserva como dato informativo. El descuento de
+productos se distribuye por importe; el envío no se incluye en ese reparto.
+Se guarda el JSON privado del pedido y se controla el cierre al importarlo y
+antes de emitir. Un total que no cierra queda con aviso y bloquea la emisión.
+
+Desde Movimientos y desde Facturación se usa el mismo formulario. Las líneas
+de producto de una venta vinculada se conservan; se puede modificar el envío
+mientras esté pendiente. Una venta con comprobante queda congelada. Al cancelar
+un pedido pendiente se anula toda la venta y se devuelve stock una sola vez;
+si tiene comprobante se pide NC, sin emitirla automáticamente.
+
+Publicación: respaldo con `scripts/release-backup.mts`, ensayo con
+`scripts/release-rehearse-envios.mts`, aplicar `pnpm db:migrate`, y luego:
+`node --conditions=react-server --env-file=.env.local node_modules/tsx/dist/cli.mjs scripts/migrate-envios.mts --apply`.
+Sin `--apply`, el script prepara un plan privado en `backups/envio-factura/`.
+Solo relee pedidos que ya tienen venta: no agrega enero-agosto ni vuelve a
+emitir facturas. Las autorizadas conservan CAE, importes, ítems y asientos.
+
+`pnpm test` incluye los importes del ticket, IVA A/B, duplicados, notas por envío,
+NC parcial seguida de total, stock, vinculación, control previo a ARCA y Logística.
+Las pruebas fiscales usan WSFE simulado; no generan comprobantes fiscales reales.
+El IVA/cuenta se implementan según la propuesta; quedan sujetos a la validación
+contable solicitada. El costo de Envío Nube desde liquidaciones y la carga de
+enero-agosto siguen siendo decisiones de la segunda etapa indicadas en el pedido.

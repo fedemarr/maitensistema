@@ -14,6 +14,10 @@ import {
 import { costosFijosDelMes } from "@/features/costos-fijos/queries";
 
 export type MesEERR = {
+  ingresosEnvios: number;
+  costoEnvios: number;
+  resultadoEnvios: number;
+  otrosIngresos: number;
   mes: string; // YYYY-MM
   unidades: number;
   ingresos: number;
@@ -57,19 +61,26 @@ export type Reporte = {
 };
 
 function calcMes(
-  base: Omit<MesEERR, "bruto" | "margen" | "antesCostosFijos" | "ebit"> & {
+  base: Omit<
+    MesEERR,
+    "bruto" | "margen" | "antesCostosFijos" | "ebit" | "resultadoEnvios"
+  > & {
     costosFijos: number;
   },
 ): MesEERR {
   const bruto = base.ingresos - base.cmv;
   const antes =
     bruto +
+    base.otrosIngresos +
+    base.ingresosEnvios -
+    base.costoEnvios +
     base.desvios -
     base.coBranding -
     base.salidasNoVenta -
     base.perdidaInsumos;
   return {
     ...base,
+    resultadoEnvios: base.ingresosEnvios - base.costoEnvios,
     bruto,
     margen: base.ingresos ? bruto / base.ingresos : null,
     antesCostosFijos: antes,
@@ -136,16 +147,29 @@ export async function getReporte(mes?: string): Promise<Reporte> {
   }>(
     sql`select periodo_devengado mes,coalesce(sum(c.neto),0)::text gasto,coalesce(sum(c.total) filter(where c.sin_respaldo_fiscal),0)::text sin_respaldo from comprobantes_proveedor c join rubros r on r.id=c.rubro_id where c.estado='confirmado' and r.tipo='GASTO' group by periodo_devengado`,
   );
-  const extra = await db.execute<{ mes: string; ingreso: string }>(
-    sql`select to_char(coalesce(f.fecha_emision,f.created_at::date),'YYYY-MM') mes, sum(case when f.tipo_comprobante like 'NC%' then -f.importe_neto when f.tipo_comprobante like 'ND%' or f.movimiento_id is null then f.importe_neto else coalesce((select sum((i->>'cantidad')::numeric*(i->>'precioNeto')::numeric) from jsonb_array_elements(coalesce(f.items_json,'[]')::jsonb) i where i->>'productoId' is null),0) end)::text ingreso from facturas f where f.estado_emision='autorizada' group by mes`,
+  const extra = await db.execute<{
+    mes: string;
+    ingreso: string;
+    producto_nc: string;
+    envio_nc: string;
+  }>(
+    sql`select to_char(coalesce(f.fecha_emision,f.created_at::date),'YYYY-MM') mes,coalesce(sum(l.haber-l.debe) filter(where p.codigo='4.1.2'),0)::text ingreso,coalesce(sum(l.haber-l.debe) filter(where p.codigo='4.1.1' and f.tipo_comprobante like 'NC%'),0)::text producto_nc,coalesce(sum(l.haber-l.debe) filter(where p.codigo='4.1.3' and (f.tipo_comprobante like 'NC%' or f.tipo_comprobante like 'ND%')),0)::text envio_nc from facturas f join asiento_lineas l on l.asiento_id=f.asiento_id join plan_cuentas p on p.id=l.cuenta_id where f.estado_emision='autorizada' group by mes`,
+  );
+  const logistica = await db.execute<{
+    mes: string;
+    ingreso: string;
+    costo: string;
+  }>(
+    sql`with ingresos as (select to_char(fecha,'YYYY-MM') mes,sum(envio_cobrado_neto) ingreso from movimientos where tipo in ('venta','venta_consignacion') and estado<>'anulado' group by mes),costos as (select c.periodo_devengado mes,sum(c.neto) costo from comprobantes_proveedor c join rubros r on r.id=c.rubro_id join plan_cuentas p on p.id=r.cuenta_contable_id where p.codigo='5.1.6' and c.estado='confirmado' group by c.periodo_devengado) select coalesce(i.mes,c.mes) mes,coalesce(i.ingreso,0)::text ingreso,coalesce(c.costo,0)::text costo from ingresos i full join costos c on c.mes=i.mes`,
   );
   const gastosReales = await db.execute<{ mes: string; gasto: string }>(
-    sql`select coalesce(a.periodo_devengado,to_char(a.fecha,'YYYY-MM')) mes,sum(l.debe-l.haber)::text gasto from asientos a join asiento_lineas l on l.asiento_id=a.id join plan_cuentas p on p.id=l.cuenta_id where p.tipo='rneg' and p.codigo not in ('5.1.1','5.3.1','5.3.3') group by mes`,
+    sql`select coalesce(a.periodo_devengado,to_char(a.fecha,'YYYY-MM')) mes,sum(l.debe-l.haber)::text gasto from asientos a join asiento_lineas l on l.asiento_id=a.id join plan_cuentas p on p.id=l.cuenta_id where p.tipo='rneg' and p.codigo not in ('5.1.1','5.3.1','5.3.3','5.1.6') group by mes`,
   );
   const reversasCmv = await db.execute<{ mes: string; monto: string }>(
     sql`select to_char(a.fecha,'YYYY-MM') mes,sum(l.haber-l.debe)::text monto from asientos a join asiento_lineas l on l.asiento_id=a.id join plan_cuentas p on p.id=l.cuenta_id where p.codigo='5.1.1' and (a.origen='nota_credito' or exists(select 1 from facturas f where f.asiento_id=a.id and f.tipo_comprobante like 'NC%')) group by mes`,
   );
   const mesesSet = new Set<string>([
+    ...logistica.map((l) => l.mes),
     ...gastosReales.map((g) => g.mes),
     ...reversasCmv.map((r) => r.mes),
     ...reales.map((r) => r.mes),
@@ -176,7 +200,12 @@ export async function getReporte(mes?: string): Promise<Reporte> {
       unidades: Number(v?.unidades ?? 0),
       ingresos:
         Number(v?.ingresos ?? 0) +
-        Number(extra.find((e) => e.mes === m)?.ingreso ?? 0),
+        Number(extra.find((e) => e.mes === m)?.producto_nc ?? 0),
+      otrosIngresos: Number(extra.find((e) => e.mes === m)?.ingreso ?? 0),
+      ingresosEnvios:
+        Number(logistica.find((l) => l.mes === m)?.ingreso ?? 0) +
+        Number(extra.find((e) => e.mes === m)?.envio_nc ?? 0),
+      costoEnvios: Number(logistica.find((l) => l.mes === m)?.costo ?? 0),
       cmv:
         Number(v?.cmv ?? 0) -
         Number(reversasCmv.find((r) => r.mes === m)?.monto ?? 0),

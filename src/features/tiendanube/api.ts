@@ -51,7 +51,9 @@ async function req<T>(
     },
   });
   if (!res.ok) {
-    throw new Error(`Tiendanube ${init.method ?? "GET"} ${path} → ${res.status}: ${await res.text()}`);
+    throw new Error(
+      `Tiendanube ${init.method ?? "GET"} ${path} → ${res.status}: ${await res.text()}`,
+    );
   }
   return res.status === 204 ? (undefined as T) : res.json();
 }
@@ -73,6 +75,18 @@ export type TNOrder = {
   subtotal: string;
   /** Descuento total del pedido (cupón + medio de pago). El envío va aparte. */
   discount: string | null;
+  discount_coupon?: string | { value?: string } | null;
+  discount_gateway?: string | null;
+  shipping_cost_customer?: string | null;
+  shipping_cost_owner?: string | null;
+  shipping_option?: string | null;
+  shipping_pickup_type?: string | null;
+  customer?: {
+    id?: number;
+    name?: string;
+    email?: string;
+    identification?: string | null;
+  } | null;
   products: {
     sku: string | null;
     name: string;
@@ -88,7 +102,13 @@ export const getOrder = (storeId: string, token: string, orderId: number) =>
 
 export type TNOrderResumen = Pick<
   TNOrder,
-  "id" | "number" | "created_at" | "payment_status" | "status" | "total" | "contact_name"
+  | "id"
+  | "number"
+  | "created_at"
+  | "payment_status"
+  | "status"
+  | "total"
+  | "contact_name"
 >;
 
 /** Pedidos creados desde una fecha (paginado), para el control contra la tienda. */
@@ -114,7 +134,12 @@ export async function getOrdersDesde(
   return out;
 }
 
-export type TNVariant = { id: number; product_id: number; sku: string | null; stock: number };
+export type TNVariant = {
+  id: number;
+  product_id: number;
+  sku: string | null;
+  stock: number;
+};
 export type TNProduct = { id: number; variants: TNVariant[] };
 
 /** Trae todos los productos con sus variantes (paginado). */

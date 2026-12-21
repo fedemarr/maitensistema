@@ -22,10 +22,21 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { ComprobanteCelda, type ComprobanteInfo } from "@/features/afip/_components/comprobante-celda";
-import { ESTADO_FACTURACION_LABEL, numeroComprobante } from "@/features/afip/schema";
+import {
+  ComprobanteCelda,
+  type ComprobanteInfo,
+} from "@/features/afip/_components/comprobante-celda";
+import {
+  ESTADO_FACTURACION_LABEL,
+  numeroComprobante,
+} from "@/features/afip/schema";
 import type { MovimientoRow } from "@/features/movimientos/queries";
-import { IVA, MEDIO_PAGO_LABEL, TIPO_LABEL, type MedioPago } from "@/features/movimientos/schema";
+import {
+  IVA,
+  MEDIO_PAGO_LABEL,
+  TIPO_LABEL,
+  type MedioPago,
+} from "@/features/movimientos/schema";
 import { cn } from "@/lib/utils";
 import { fmtDate, fmtMoney, fmtNumber } from "@/lib/format";
 
@@ -41,26 +52,68 @@ const comprobanteTxt = (r: MovimientoRow) =>
   r.facturaTipo && r.facturaPuntoVenta != null && r.facturaNumero != null
     ? numeroComprobante(r.facturaTipo, r.facturaPuntoVenta, r.facturaNumero)
     : "";
-const conIva = (r: MovimientoRow) => (r.estadoFacturacion ? Number(r.ingresoNeto) * IVA : 0);
-const estadoTxt = (r: MovimientoRow) => (r.estadoFacturacion ? ESTADO_FACTURACION_LABEL[r.estadoFacturacion] : "No aplica");
+const conIva = (r: MovimientoRow) =>
+  r.estadoFacturacion ? Number(r.ingresoNeto) * IVA : 0;
+const estadoTxt = (r: MovimientoRow) =>
+  r.estadoFacturacion
+    ? ESTADO_FACTURACION_LABEL[r.estadoFacturacion]
+    : "No aplica";
 
 const COLS: Columna<MovimientoRow>[] = [
   { key: "fecha", label: "Fecha", type: "date", get: (r) => r.fecha },
   { key: "producto", label: "Producto", type: "list", get: (r) => r.producto },
-  { key: "tipo", label: "Tipo", type: "list", get: (r) => TIPO_LABEL[r.tipo] ?? r.tipo },
-  { key: "cliente", label: "Cliente / destino", type: "text", get: (r) => r.cliente ?? "" },
+  {
+    key: "tipo",
+    label: "Tipo",
+    type: "list",
+    get: (r) => TIPO_LABEL[r.tipo] ?? r.tipo,
+  },
+  {
+    key: "cliente",
+    label: "Cliente / destino",
+    type: "text",
+    get: (r) => r.cliente ?? "",
+  },
   { key: "lotes", label: "Lote", type: "text", get: (r) => r.lotes },
-  { key: "cantidad", label: "Unid.", type: "num", align: "right", get: (r) => r.cantidad },
-  { key: "ingreso", label: "Ingreso", type: "num", align: "right", get: (r) => Number(r.ingresoNeto) },
+  {
+    key: "cantidad",
+    label: "Unid.",
+    type: "num",
+    align: "right",
+    get: (r) => r.cantidad,
+  },
+  {
+    key: "ingreso",
+    label: "Ingreso",
+    type: "num",
+    align: "right",
+    get: (r) => Number(r.ingresoNeto),
+  },
   { key: "conIva", label: "Con IVA", type: "num", align: "right", get: conIva },
-  { key: "costo", label: "Costo", type: "num", align: "right", get: (r) => Number(r.costo) },
+  {
+    key: "envio",
+    label: "Envío",
+    type: "list",
+    get: (r) => (Number(r.envioCobradoBruto) > 0 ? "Con envío" : "Sin envío"),
+  },
+  {
+    key: "costo",
+    label: "Costo",
+    type: "num",
+    align: "right",
+    get: (r) => Number(r.costo),
+  },
   { key: "comprobante", label: "Comprobante", type: "list", get: estadoTxt },
 ];
 const ORDEN_DEFAULT: Orden = { key: "fecha", dir: -1 };
 
 function pasaRapido(r: MovimientoRow, q: FiltroRapido) {
-  if (q === "pendientes") return r.estadoFacturacion === "pendiente" && r.estado === "vigente";
-  if (q === "facturadas") return r.estadoFacturacion === "sistema" || r.estadoFacturacion === "externa";
+  if (q === "pendientes")
+    return r.estadoFacturacion === "pendiente" && r.estado === "vigente";
+  if (q === "facturadas")
+    return (
+      r.estadoFacturacion === "sistema" || r.estadoFacturacion === "externa"
+    );
   if (q === "sin") return r.estadoFacturacion === "sin_comprobante";
   return true;
 }
@@ -83,7 +136,12 @@ export function MovimientosHistorial({
 
   // Una venta con varios ítems es UN comprobante: se cuenta una vez.
   const pendientes = useMemo(
-    () => new Set(rows.filter((r) => pasaRapido(r, "pendientes")).map((r) => r.movimientoId)).size,
+    () =>
+      new Set(
+        rows
+          .filter((r) => pasaRapido(r, "pendientes"))
+          .map((r) => r.movimientoId),
+      ).size,
     [rows],
   );
   const detallePorMov = useMemo(() => {
@@ -103,7 +161,13 @@ export function MovimientosHistorial({
       .filter(
         (r) =>
           !texto ||
-          [r.cliente, r.producto, TIPO_LABEL[r.tipo], comprobanteTxt(r), r.lotes]
+          [
+            r.cliente,
+            r.producto,
+            TIPO_LABEL[r.tipo],
+            comprobanteTxt(r),
+            r.lotes,
+          ]
             .join(" ")
             .toLowerCase()
             .includes(texto),
@@ -116,7 +180,10 @@ export function MovimientosHistorial({
 
   const SEG: { k: FiltroRapido; label: string }[] = [
     { k: "todos", label: "Todos" },
-    { k: "pendientes", label: `Pendientes de facturar${pendientes ? ` (${pendientes})` : ""}` },
+    {
+      k: "pendientes",
+      label: `Pendientes de facturar${pendientes ? ` (${pendientes})` : ""}`,
+    },
     { k: "facturadas", label: "Facturadas" },
     { k: "sin", label: "Sin comprobante" },
   ];
@@ -132,7 +199,9 @@ export function MovimientosHistorial({
               onClick={() => setRapido(s.k)}
               className={cn(
                 "border-r px-3 py-1.5 last:border-r-0",
-                rapido === s.k ? "bg-primary font-semibold text-primary-foreground" : "text-muted-foreground hover:bg-muted",
+                rapido === s.k
+                  ? "bg-primary font-semibold text-primary-foreground"
+                  : "text-muted-foreground hover:bg-muted",
               )}
             >
               {s.label}
@@ -169,9 +238,10 @@ export function MovimientosHistorial({
       />
 
       <p className="text-xs text-muted-foreground">
-        Ingreso en neto (sin IVA); &ldquo;Con IVA&rdquo; es lo que paga el cliente. Presentación, Consignación,
-        Tester y Ajuste no llevan comprobante (—). El ▾ de la columna Comprobante cambia el estado; todo cambio queda
-        en la auditoría.
+        Ingreso en neto (sin IVA); &ldquo;Con IVA&rdquo; es lo que paga el
+        cliente. Presentación, Consignación, Tester y Ajuste no llevan
+        comprobante (—). El ▾ de la columna Comprobante cambia el estado; todo
+        cambio queda en la auditoría.
       </p>
 
       <div className="overflow-x-auto rounded-lg border">
@@ -179,7 +249,10 @@ export function MovimientosHistorial({
           <TableHeader>
             <TableRow>
               {COLS.map((col) => (
-                <TableHead key={col.key} className={col.align === "right" ? "text-right" : undefined}>
+                <TableHead
+                  key={col.key}
+                  className={col.align === "right" ? "text-right" : undefined}
+                >
                   <EncabezadoFiltro
                     col={col}
                     rows={base}
@@ -203,14 +276,19 @@ export function MovimientosHistorial({
           <TableBody>
             {visibles.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={COLS.length + 1} className="py-8 text-center text-sm text-muted-foreground">
+                <TableCell
+                  colSpan={COLS.length + 1}
+                  className="py-8 text-center text-sm text-muted-foreground"
+                >
                   Sin movimientos.
                 </TableCell>
               </TableRow>
             ) : (
               visibles.map((r) => {
                 const entra = ENTRA.has(r.tipo);
-                const neutro = r.tipo === "consignacion" || r.tipo === "devolucion_consignacion";
+                const neutro =
+                  r.tipo === "consignacion" ||
+                  r.tipo === "devolucion_consignacion";
                 const anulado = r.estado !== "vigente";
                 const esVenta = Boolean(r.estadoFacturacion);
                 const mostrarComprobante = !primeraDeMov.has(r.movimientoId);
@@ -241,16 +319,33 @@ export function MovimientosHistorial({
                     : null,
                 };
                 return (
-                  <TableRow key={r.itemId} className={anulado ? "opacity-60" : undefined}>
-                    <TableCell className={cn("tabular-nums", anulado && "line-through")}>{fmtDate(r.fecha)}</TableCell>
-                    <TableCell className={cn("max-w-48 whitespace-normal font-medium", anulado && "line-through")}>
+                  <TableRow
+                    key={r.itemId}
+                    className={anulado ? "opacity-60" : undefined}
+                  >
+                    <TableCell
+                      className={cn("tabular-nums", anulado && "line-through")}
+                    >
+                      {fmtDate(r.fecha)}
+                    </TableCell>
+                    <TableCell
+                      className={cn(
+                        "max-w-48 whitespace-normal font-medium",
+                        anulado && "line-through",
+                      )}
+                    >
                       {r.producto}
                     </TableCell>
                     <TableCell>
                       <div className="flex flex-wrap items-center gap-1">
-                        <Badge variant={esVenta ? "default" : "secondary"}>{TIPO_LABEL[r.tipo] ?? r.tipo}</Badge>
+                        <Badge variant={esVenta ? "default" : "secondary"}>
+                          {TIPO_LABEL[r.tipo] ?? r.tipo}
+                        </Badge>
                         {anulado ? (
-                          <Badge variant="outline" className="text-[10px] text-destructive">
+                          <Badge
+                            variant="outline"
+                            className="text-[10px] text-destructive"
+                          >
                             {ESTADO_LABEL[r.estado] ?? r.estado}
                           </Badge>
                         ) : null}
@@ -260,11 +355,14 @@ export function MovimientosHistorial({
                       {r.cliente ?? "—"}
                       {r.medioPago ? (
                         <span className="block text-[11px]">
-                          {MEDIO_PAGO_LABEL[r.medioPago as MedioPago] ?? r.medioPago}
+                          {MEDIO_PAGO_LABEL[r.medioPago as MedioPago] ??
+                            r.medioPago}
                         </span>
                       ) : null}
                     </TableCell>
-                    <TableCell className="font-mono text-xs">{r.lotes}</TableCell>
+                    <TableCell className="font-mono text-xs">
+                      {r.lotes}
+                    </TableCell>
                     <TableCell className="text-right tabular-nums">
                       <span
                         className={
@@ -286,6 +384,13 @@ export function MovimientosHistorial({
                       {conIva(r) ? fmtMoney(conIva(r)) : "—"}
                     </TableCell>
                     <TableCell className="text-right tabular-nums">
+                      {mostrarComprobante
+                        ? Number(r.envioCobradoBruto) > 0
+                          ? fmtMoney(r.envioCobradoBruto)
+                          : "—"
+                        : "·"}
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums">
                       {Number(r.costo) ? fmtMoney(r.costo) : "—"}
                     </TableCell>
                     <TableCell>
@@ -296,7 +401,9 @@ export function MovimientosHistorial({
                           puntoVentaSistema={puntoVentaSistema}
                         />
                       ) : (
-                        <span className="text-[11px] text-muted-foreground">misma venta</span>
+                        <span className="text-[11px] text-muted-foreground">
+                          misma venta
+                        </span>
                       )}
                     </TableCell>
                     <TableCell>

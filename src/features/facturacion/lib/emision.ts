@@ -1,3 +1,10 @@
+import {
+  tipoDeItem,
+  validarItemsEnvio,
+  validarTotalTienda,
+  desgloseIngresos,
+  ingresosNota,
+} from "../envio";
 import { reasentarVenta } from "@/features/afip/lib/estado";
 import { tomarFefo, bloquearStock } from "@/features/stock/fefo";
 import "server-only";
@@ -123,7 +130,9 @@ export async function emitirComo(
         throw new Error(
           "La letra de la NC debe coincidir con la factura original. Revisá la condición fiscal del cliente.",
         );
+      validarItemsEnvio(d.items);
       let items: ItemFactura[] = d.items.map((i) => ({
+        tipoItem: tipoDeItem(i),
         ...i,
         ...completarPrecio(i),
       }));
@@ -156,6 +165,7 @@ export async function emitirComo(
           .where(eq(movimientoItems.movimientoId, movId));
         const prods = await tx.select().from(productos);
         items = mi.map((i) => ({
+          tipoItem: "PRODUCTO",
           productoId: i.productoId,
           descripcion:
             prods.find((p) => p.id === i.productoId)?.nombre ?? "Producto",
@@ -164,7 +174,17 @@ export async function emitirComo(
           precioBruto: Number(i.precioBruto),
           ancla: i.precioAncla as "neto" | "bruto",
         }));
+        items.push(
+          ...d.items
+            .filter((i) => !i.productoId)
+            .map((i) => ({
+              ...i,
+              tipoItem: tipoDeItem(i),
+              ...completarPrecio(i),
+            })),
+        );
       }
+      validarItemsEnvio(items);
       if (d.tipo !== "factura") movId = original?.movimientoId ?? null;
       let imp = importesComprobante(tipo, items);
       let originales: ItemFactura[] = [];
@@ -209,7 +229,9 @@ export async function emitirComo(
             const o = originales.find((o) =>
               i.productoId
                 ? o.productoId === i.productoId
-                : o.descripcion === i.descripcion,
+                : tipoDeItem(i) === "ENVIO"
+                  ? tipoDeItem(o) === "ENVIO"
+                  : o.descripcion === i.descripcion,
             );
             const notado = ncs
               .flatMap((n) =>
@@ -218,7 +240,9 @@ export async function emitirComo(
               .filter((n) =>
                 i.productoId
                   ? n.productoId === i.productoId
-                  : n.descripcion === i.descripcion,
+                  : tipoDeItem(i) === "ENVIO"
+                    ? tipoDeItem(n) === "ENVIO"
+                    : n.descripcion === i.descripcion,
               )
               .reduce((a, n) => a + n.cantidad, 0);
             if (!o || i.cantidad > o.cantidad - notado + 0.001)
@@ -232,7 +256,23 @@ export async function emitirComo(
             });
           }
         if (d.alcance === "total") {
-          items = originales;
+          items = originales
+            .map((o) => {
+              const acreditado = ncs
+                .flatMap((n) =>
+                  n.itemsJson ? (JSON.parse(n.itemsJson) as ItemFactura[]) : [],
+                )
+                .filter((n) =>
+                  o.productoId
+                    ? n.productoId === o.productoId
+                    : tipoDeItem(o) === "ENVIO"
+                      ? tipoDeItem(n) === "ENVIO"
+                      : n.descripcion === o.descripcion,
+                )
+                .reduce((a, n) => a + n.cantidad, 0);
+              return { ...o, cantidad: Math.max(0, o.cantidad - acreditado) };
+            })
+            .filter((o) => o.cantidad > 0);
           const neto = dinero(
             Number(original.importeNeto) -
               ncs.reduce((a, n) => a + Number(n.importeNeto), 0),
@@ -248,9 +288,43 @@ export async function emitirComo(
         throw new Error("La nota de débito solo admite conceptos libres.");
       if (d.tipo === "nc" && original)
         imp = importesNc(tipo, d.alcance, items, original, ncs);
+      const detalleIngreso =
+        d.tipo === "nc" && original
+          ? ingresosNota(
+              original.ingresosJson
+                ? JSON.parse(original.ingresosJson)
+                : desgloseIngresos(originales, Number(original.importeNeto)),
+              ncs.map((n) =>
+                n.ingresosJson
+                  ? JSON.parse(n.ingresosJson)
+                  : desgloseIngresos(
+                      n.itemsJson ? JSON.parse(n.itemsJson) : [],
+                      Number(n.importeNeto),
+                    ),
+              ),
+              imp.neto,
+              d.alcance,
+              items,
+            )
+          : desgloseIngresos(items, imp.neto);
+      const envio = items.find((i) => tipoDeItem(i) === "ENVIO");
+      if (d.tipo === "factura" && movId) {
+        const m = await tx.query.movimientos.findFirst({
+          where: eq(movimientos.id, movId),
+        });
+        if (m?.origen === "tiendanube" && m.tiendanubeTotal === null)
+          throw Error(
+            "Reprocesá el pedido de Tienda Nube para verificar su total antes de facturar.",
+          );
+        validarTotalTienda(imp.total, m?.tiendanubeTotal);
+      }
       // Reservar stock dentro de la misma transacción que autoriza y registra la venta.
       let costo = 0;
-      if (d.tipo === "factura" && !movId && items.some((i) => i.productoId)) {
+      if (
+        d.tipo === "factura" &&
+        !movId &&
+        items.some((i) => i.productoId || tipoDeItem(i) === "ENVIO")
+      ) {
         const [m] = await tx
           .insert(movimientos)
           .values({
@@ -276,8 +350,11 @@ export async function emitirComo(
           if (!prod || !prod.activo || prod.esInsumo)
             throw new Error("Producto inválido.");
           (it as ItemFactura & { sku?: string }).sku = prod.sku;
-          const { tomas } = await tomarFefo(tx,prod.id,it.cantidad);
-          const lot = tomas.map(t=>({loteId:t.loteId,unidades:t.cantidad}));
+          const { tomas } = await tomarFefo(tx, prod.id, it.cantidad);
+          const lot = tomas.map((t) => ({
+            loteId: t.loteId,
+            unidades: t.cantidad,
+          }));
           let queda = it.cantidad;
           const csto = dinero(it.cantidad * Number(prod.ppp));
           costo = dinero(costo + csto);
@@ -416,6 +493,7 @@ export async function emitirComo(
           clienteSnapshot: snapshot,
           movimientoId: movId,
           itemsJson: JSON.stringify(items),
+          ingresosJson: JSON.stringify(detalleIngreso),
           observaciones: d.observaciones,
           puntoVenta: pv,
           tipoComprobante: tipo,
@@ -557,19 +635,22 @@ export async function emitirComo(
       const vinculada = d.tipo === "factura" && d.movimientoId;
       let asientoId: string | null = null;
       if (!vinculada) {
-        const nc = d.tipo === "nc",
-          cuentaIngreso = d.tipo === "nd" ? "4.1.2" : "4.1.1";
+        const nc = d.tipo === "nc";
         const lineas = [
           {
             codigo: "1.1.4",
             debe: nc ? 0 : imp.total,
             haber: nc ? imp.total : 0,
           },
-          {
-            codigo: cuentaIngreso,
-            debe: nc ? imp.neto : 0,
-            haber: nc ? 0 : imp.neto,
-          },
+          ...[
+            { codigo: "4.1.1", importe: detalleIngreso.productos },
+            { codigo: "4.1.3", importe: detalleIngreso.envio },
+            { codigo: "4.1.2", importe: detalleIngreso.libre },
+          ].map((l) => ({
+            codigo: l.codigo,
+            debe: nc ? l.importe : 0,
+            haber: nc ? 0 : l.importe,
+          })),
           { codigo: "2.1.2", debe: nc ? imp.iva : 0, haber: nc ? 0 : imp.iva },
         ];
         if (costo)
@@ -604,13 +685,24 @@ export async function emitirComo(
         await tx
           .update(movimientos)
           .set({
+            envioCobradoBruto: String(envio?.precioBruto ?? 0),
+            envioCobradoNeto: String(envio?.precioNeto ?? 0),
+            envioDescripcion:
+              envio?.descripcion.replace(/^Envío\s*[–-]?\s*/, "") ?? null,
+            envioOrigen: d.movimientoId
+              ? ((
+                  await tx.query.movimientos.findFirst({
+                    where: eq(movimientos.id, movId),
+                  })
+                )?.envioOrigen ?? "MANUAL")
+              : "MANUAL",
             estadoFacturacion: "sistema",
             clienteSnapshot: snapshot,
             facturacionPor: u.id,
             facturacionEn: new Date(),
           })
           .where(eq(movimientos.id, movId));
-      if (vinculada && movId) await reasentarVenta(tx, movId, u.id);
+      if (vinculada && movId) asientoId=await reasentarVenta(tx, movId, u.id);
       if (
         d.tipo === "nc" &&
         original &&

@@ -30,11 +30,42 @@ INSERT INTO cc_movimientos(entidad_tipo,entidad_id,concepto,origen,debe,haber,co
 INSERT INTO proveedores(nombre) VALUES('TEST MIG ANTICIPO') RETURNING id INTO p;
 INSERT INTO cc_movimientos(entidad_tipo,entidad_id,concepto,origen,debe,haber) VALUES('proveedor',p,'Anticipo anterior','pago',5000,0);
 END $$;`);
-await pg.exec(readFileSync("drizzle/0014_stock_v111.sql","utf8").replaceAll("--> statement-breakpoint",""));
-await pg.exec(readFileSync("drizzle/0015_consignaciones_v112.sql","utf8").replaceAll("--> statement-breakpoint",""));
-await pg.exec(readFileSync("drizzle/0016_pedidos_tiendanube.sql","utf8").replaceAll("--> statement-breakpoint",""));
-await pg.exec(readFileSync("drizzle/0017_seguimiento_comercial.sql","utf8").replaceAll("--> statement-breakpoint",""));
-await pg.exec(readFileSync("drizzle/0018_inicio_vistos.sql","utf8").replaceAll("--> statement-breakpoint",""));
+await pg.exec(
+  readFileSync("drizzle/0014_stock_v111.sql", "utf8").replaceAll(
+    "--> statement-breakpoint",
+    "",
+  ),
+);
+await pg.exec(
+  readFileSync("drizzle/0015_consignaciones_v112.sql", "utf8").replaceAll(
+    "--> statement-breakpoint",
+    "",
+  ),
+);
+await pg.exec(
+  readFileSync("drizzle/0016_pedidos_tiendanube.sql", "utf8").replaceAll(
+    "--> statement-breakpoint",
+    "",
+  ),
+);
+await pg.exec(
+  readFileSync("drizzle/0017_seguimiento_comercial.sql", "utf8").replaceAll(
+    "--> statement-breakpoint",
+    "",
+  ),
+);
+await pg.exec(
+  readFileSync("drizzle/0018_inicio_vistos.sql", "utf8").replaceAll(
+    "--> statement-breakpoint",
+    "",
+  ),
+);
+await pg.exec(
+  readFileSync("drizzle/0019_envio_factura.sql", "utf8").replaceAll(
+    "--> statement-breakpoint",
+    "",
+  ),
+);
 console.log("MIGRACIÓN: OK");
 const server = new PGLiteSocketServer({
   db: pg,

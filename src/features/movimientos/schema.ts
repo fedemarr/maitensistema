@@ -57,11 +57,7 @@ export const TIPO_LABEL: Record<TipoManual | "produccion", string> = {
 };
 
 export type Impacto =
-  | "ingreso"
-  | "salida_no_venta"
-  | "co_branding"
-  | "neutro"
-  | "ajuste";
+  "ingreso" | "salida_no_venta" | "co_branding" | "neutro" | "ajuste";
 
 export const IMPACTO_LABEL: Record<Impacto, string> = {
   ingreso: "Ingreso + CMV (venta)",
@@ -85,20 +81,132 @@ export type Regla = {
 };
 
 export const REGLAS: Record<TipoManual, Regla> = {
-  venta: { deposito: "resta", consig: null, impacto: "ingreso", pidePrecio: true, pideMedioPago: true, tercero: "cliente_req", generaCosto: true },
-  venta_consignacion: { deposito: "no", consig: "vender", impacto: "ingreso", pidePrecio: true, pideMedioPago: true, tercero: "cliente_req", generaCosto: true },
-  consignacion: { deposito: "resta", consig: "entregar", impacto: "neutro", pidePrecio: false, pideMedioPago: false, tercero: "cliente_req", generaCosto: false },
-  devolucion_consignacion: { deposito: "no", consig: "devolver", impacto: "neutro", pidePrecio: false, pideMedioPago: false, tercero: "cliente_req", generaCosto: false },
-  canje: { deposito: "resta", consig: null, impacto: "salida_no_venta", pidePrecio: false, pideMedioPago: false, tercero: "cliente_opc", generaCosto: true },
-  presentacion: { deposito: "resta", consig: null, impacto: "salida_no_venta", pidePrecio: false, pideMedioPago: false, tercero: "cliente_opc", generaCosto: true },
-  regalo: { deposito: "resta", consig: null, impacto: "salida_no_venta", pidePrecio: false, pideMedioPago: false, tercero: "cliente_opc", generaCosto: true },
-  rotura: { deposito: "resta", consig: null, impacto: "salida_no_venta", pidePrecio: false, pideMedioPago: false, tercero: "ninguno", generaCosto: true },
-  sorteo: { deposito: "resta", consig: null, impacto: "salida_no_venta", pidePrecio: false, pideMedioPago: false, tercero: "cliente_opc", generaCosto: true },
-  tester: { deposito: "resta", consig: null, impacto: "salida_no_venta", pidePrecio: false, pideMedioPago: false, tercero: "cliente_opc", generaCosto: true },
-  co_branding: { deposito: "resta", consig: null, impacto: "co_branding", pidePrecio: false, pideMedioPago: false, tercero: "cliente_opc", generaCosto: true },
-  influencer: { deposito: "resta", consig: null, impacto: "salida_no_venta", pidePrecio: false, pideMedioPago: false, tercero: "cliente_opc", generaCosto: true },
-  prueba: { deposito: "resta", consig: null, impacto: "salida_no_venta", pidePrecio: false, pideMedioPago: false, tercero: "ninguno", generaCosto: true },
-  ajuste: { deposito: "ajuste", consig: null, impacto: "ajuste", pidePrecio: false, pideMedioPago: false, tercero: "ninguno", generaCosto: true },
+  venta: {
+    deposito: "resta",
+    consig: null,
+    impacto: "ingreso",
+    pidePrecio: true,
+    pideMedioPago: true,
+    tercero: "cliente_req",
+    generaCosto: true,
+  },
+  venta_consignacion: {
+    deposito: "no",
+    consig: "vender",
+    impacto: "ingreso",
+    pidePrecio: true,
+    pideMedioPago: true,
+    tercero: "cliente_req",
+    generaCosto: true,
+  },
+  consignacion: {
+    deposito: "resta",
+    consig: "entregar",
+    impacto: "neutro",
+    pidePrecio: false,
+    pideMedioPago: false,
+    tercero: "cliente_req",
+    generaCosto: false,
+  },
+  devolucion_consignacion: {
+    deposito: "no",
+    consig: "devolver",
+    impacto: "neutro",
+    pidePrecio: false,
+    pideMedioPago: false,
+    tercero: "cliente_req",
+    generaCosto: false,
+  },
+  canje: {
+    deposito: "resta",
+    consig: null,
+    impacto: "salida_no_venta",
+    pidePrecio: false,
+    pideMedioPago: false,
+    tercero: "cliente_opc",
+    generaCosto: true,
+  },
+  presentacion: {
+    deposito: "resta",
+    consig: null,
+    impacto: "salida_no_venta",
+    pidePrecio: false,
+    pideMedioPago: false,
+    tercero: "cliente_opc",
+    generaCosto: true,
+  },
+  regalo: {
+    deposito: "resta",
+    consig: null,
+    impacto: "salida_no_venta",
+    pidePrecio: false,
+    pideMedioPago: false,
+    tercero: "cliente_opc",
+    generaCosto: true,
+  },
+  rotura: {
+    deposito: "resta",
+    consig: null,
+    impacto: "salida_no_venta",
+    pidePrecio: false,
+    pideMedioPago: false,
+    tercero: "ninguno",
+    generaCosto: true,
+  },
+  sorteo: {
+    deposito: "resta",
+    consig: null,
+    impacto: "salida_no_venta",
+    pidePrecio: false,
+    pideMedioPago: false,
+    tercero: "cliente_opc",
+    generaCosto: true,
+  },
+  tester: {
+    deposito: "resta",
+    consig: null,
+    impacto: "salida_no_venta",
+    pidePrecio: false,
+    pideMedioPago: false,
+    tercero: "cliente_opc",
+    generaCosto: true,
+  },
+  co_branding: {
+    deposito: "resta",
+    consig: null,
+    impacto: "co_branding",
+    pidePrecio: false,
+    pideMedioPago: false,
+    tercero: "cliente_opc",
+    generaCosto: true,
+  },
+  influencer: {
+    deposito: "resta",
+    consig: null,
+    impacto: "salida_no_venta",
+    pidePrecio: false,
+    pideMedioPago: false,
+    tercero: "cliente_opc",
+    generaCosto: true,
+  },
+  prueba: {
+    deposito: "resta",
+    consig: null,
+    impacto: "salida_no_venta",
+    pidePrecio: false,
+    pideMedioPago: false,
+    tercero: "ninguno",
+    generaCosto: true,
+  },
+  ajuste: {
+    deposito: "ajuste",
+    consig: null,
+    impacto: "ajuste",
+    pidePrecio: false,
+    pideMedioPago: false,
+    tercero: "ninguno",
+    generaCosto: true,
+  },
 };
 
 export const reglaDe = (t: TipoManual) => REGLAS[t];
@@ -135,10 +243,17 @@ export const itemMovimientoInput = z.object({
 export const IVA = 1.21;
 
 export const movimientoInput = z.object({
+  envioCobradoBruto: z.number().finite().min(0).optional(),
+  envioDescripcion: z.string().trim().max(300).nullable().optional(),
   tipo: z.enum(TIPOS_MANUAL),
   fecha: z.string().min(1, "La fecha es obligatoria."),
   clienteId: z
-    .union([z.uuid(), z.literal(""), z.literal("__none__"), z.literal("__new__")])
+    .union([
+      z.uuid(),
+      z.literal(""),
+      z.literal("__none__"),
+      z.literal("__new__"),
+    ])
     .optional()
     .transform((v) => (v && v !== "__none__" && v !== "__new__" ? v : null)),
   nuevoCliente: nuevoClienteInput.optional(),
@@ -167,6 +282,8 @@ export const movimientoInput = z.object({
   /** Adenda v1.5 §4 — solo ventas: cómo nace el estado de facturación (default: Facturar desde el sistema → pendiente). */
   comprobante: z.enum(COMPROBANTE_ALTA).optional(),
   /** Datos de la factura externa si comprobante === "externa". */
-  externa: facturaExternaInput.extend({ pdfPath: z.string().nullable().optional() }).optional(),
+  externa: facturaExternaInput
+    .extend({ pdfPath: z.string().nullable().optional() })
+    .optional(),
 });
 export type MovimientoInput = z.input<typeof movimientoInput>;

@@ -1,3 +1,4 @@
+import { desgloseIngresos, itemEnvio } from "@/features/facturacion/envio";
 import "server-only";
 
 import { and, eq, inArray } from "drizzle-orm";
@@ -143,6 +144,8 @@ export async function generarAsientoMovimiento(
   const mov = await tx.query.movimientos.findFirst({
     where: eq(movimientos.id, movimientoId),
     columns: {
+      envioCobradoBruto: true,
+      envioDescripcion: true,
       tipo: true,
       fecha: true,
       medioPago: true,
@@ -198,6 +201,7 @@ export async function generarAsientoMovimiento(
     precioBruto: Number(it.precioBruto) || 0,
     ancla: (it.precioAncla as PrecioAncla) ?? "neto",
   }));
+  if (Number(mov.envioCobradoBruto) > 0) precios.push(itemEnvio(mov));
   let totalNeto = redondear(precios.reduce((a, it) => a + renglonNeto(it), 0));
 
   // Adenda v1.5 §5: la externa lleva su número como referencia.
@@ -237,17 +241,40 @@ export async function generarAsientoMovimiento(
     // exactos (lo informado a ARCA); si no, el cálculo del tipo que le corresponde al
     // cliente (B: derivados del total con IVA; A: neto + 21 %).
     let iva = 0;
+    let detalleIngreso = desgloseIngresos(
+      precios.map((i, index) => ({
+        ...i,
+        tipoItem: index === items.length ? "ENVIO" : "PRODUCTO",
+      })),
+      totalNeto,
+    );
     if (mov.estadoFacturacion !== "sin_comprobante") {
       const f = await tx.query.facturas.findFirst({
         where: and(
           eq(facturas.movimientoId, movimientoId),
           inArray(facturas.tipoComprobante, ["A", "B", "C"]),
         ),
-        columns: { importeNeto: true, importeIva: true },
+        columns: {
+          importeNeto: true,
+          importeIva: true,
+          itemsJson: true,
+          ingresosJson: true,
+        },
       });
       if (f) {
         totalNeto = redondear(Number(f.importeNeto));
         iva = redondear(Number(f.importeIva));
+        detalleIngreso = f.ingresosJson
+          ? JSON.parse(f.ingresosJson)
+          : desgloseIngresos(
+              f.itemsJson
+                ? JSON.parse(f.itemsJson)
+                : precios.map((i, index) => ({
+                    ...i,
+                    tipoItem: index === items.length ? "ENVIO" : "PRODUCTO",
+                  })),
+              totalNeto,
+            );
       } else {
         const cli = mov.clienteId
           ? await tx.query.clientes.findFirst({
@@ -261,6 +288,13 @@ export async function generarAsientoMovimiento(
         );
         totalNeto = imp.neto;
         iva = imp.iva;
+        detalleIngreso = desgloseIngresos(
+          precios.map((i, index) => ({
+            ...i,
+            tipoItem: index === items.length ? "ENVIO" : "PRODUCTO",
+          })),
+          totalNeto,
+        );
       }
     }
     const totalConIva = redondear(totalNeto + iva);
@@ -311,7 +345,9 @@ export async function generarAsientoMovimiento(
           concepto: "Baja de mercadería",
         },
         { codigo: cuentaCobro, debe: totalConIva, haber: 0 },
-        { codigo: CUENTAS.ventas, debe: 0, haber: totalNeto },
+        { codigo: CUENTAS.ventas, debe: 0, haber: detalleIngreso.productos },
+        { codigo: "4.1.3", debe: 0, haber: detalleIngreso.envio },
+        { codigo: "4.1.2", debe: 0, haber: detalleIngreso.libre },
         ...(iva
           ? [{ codigo: CUENTAS.ivaDebitoFiscal, debe: 0, haber: iva }]
           : []),
@@ -359,7 +395,9 @@ export async function generarAsientoMovimiento(
       return insertarAsiento(tx, {
         ...base,
         lineas: [
-          ...(apto ? [{ codigo: CUENTAS.mercaderia, debe: apto, haber: 0 }] : []),
+          ...(apto
+            ? [{ codigo: CUENTAS.mercaderia, debe: apto, haber: 0 }]
+            : []),
           ...(noApto
             ? [
                 {

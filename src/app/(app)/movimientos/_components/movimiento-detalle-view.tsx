@@ -1,4 +1,6 @@
 "use client";
+import { EnvioVenta } from "@/features/movimientos/envio";
+import { renglonBruto } from "@/features/afip/importes";
 
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
@@ -94,13 +96,17 @@ export function MovimientoDetalleView({
 
   const tieneFactura = Boolean(detalle.factura);
   const editableConRecalculo =
-    !tieneFactura && detalle.estado === "vigente" && EDITABLES_CON_RECALCULO.has(detalle.tipo);
+    !tieneFactura &&
+    detalle.estado === "vigente" &&
+    EDITABLES_CON_RECALCULO.has(detalle.tipo);
 
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <h1 className="text-2xl font-semibold">{TIPO_LABEL[detalle.tipo] ?? detalle.tipo}</h1>
+          <h1 className="text-2xl font-semibold">
+            {TIPO_LABEL[detalle.tipo] ?? detalle.tipo}
+          </h1>
           {detalle.estado !== "vigente" ? (
             <Badge variant="outline" className="text-destructive">
               {ESTADO_LABEL[detalle.estado] ?? detalle.estado}
@@ -110,9 +116,37 @@ export function MovimientoDetalleView({
         <Acciones detalle={detalle} puedeEscribir={puedeEscribir} />
       </div>
 
+      {["venta", "venta_consignacion"].includes(detalle.tipo) && (
+        <EnvioVenta
+          key={detalle.envioCobradoBruto + detalle.envioDescripcion}
+          id={detalle.id}
+          bruto={detalle.envioCobradoBruto}
+          descripcion={detalle.envioDescripcion}
+          tiendaTotal={detalle.tiendanubeTotal}
+          productosTotal={detalle.items.reduce(
+            (a, i) =>
+              a +
+              renglonBruto({
+                cantidad: i.cantidad,
+                precioNeto: Number(i.precioNeto),
+                precioBruto: Number(i.precioBruto),
+                ancla: i.precioAncla as "bruto" | "neto",
+              }),
+            0,
+          )}
+          editable={
+            puedeEscribir &&
+            !tieneFactura &&
+            detalle.estadoFacturacion === "pendiente" &&
+            detalle.estado === "vigente"
+          }
+        />
+      )}
       {detalle.estadoFacturacion ? (
         <div className="flex flex-wrap items-center gap-3 rounded-lg border p-3 text-sm">
-          <span className="text-xs font-semibold uppercase text-muted-foreground">Comprobante</span>
+          <span className="text-xs font-semibold uppercase text-muted-foreground">
+            Comprobante
+          </span>
           <ComprobanteCelda
             puedeEscribir={puedeEscribir}
             puntoVentaSistema={puntoVentaSistema}
@@ -122,7 +156,9 @@ export function MovimientoDetalleView({
               estadoFacturacion: detalle.estadoFacturacion,
               cliente: detalle.clienteNombre,
               clienteCondicionIva: detalle.clienteCondicionIva,
-              detalle: detalle.items.map((i) => `${Math.abs(i.cantidad)} × ${i.producto}`).join(", "),
+              detalle: detalle.items
+                .map((i) => `${Math.abs(i.cantidad)} × ${i.producto}`)
+                .join(", "),
               facturacionPor: detalle.facturacionPor,
               facturacionEn: detalle.facturacionEn,
               factura: detalle.factura
@@ -157,10 +193,12 @@ export function MovimientoDetalleView({
               {detalle.notasCredito.map((nc) => (
                 <li key={nc.id} className="text-xs">
                   <a href={`/api/facturas/${nc.id}/pdf`} className="underline">
-                    {nc.tipoComprobante} {String(nc.puntoVenta).padStart(5, "0")}-
+                    {nc.tipoComprobante}{" "}
+                    {String(nc.puntoVenta).padStart(5, "0")}-
                     {String(nc.numero).padStart(8, "0")}
                   </a>{" "}
-                  · {fmtMoney(nc.importeTotal)} · {nc.motivo} · {fmtDateHora(nc.createdAt)}
+                  · {fmtMoney(nc.importeTotal)} · {nc.motivo} ·{" "}
+                  {fmtDateHora(nc.createdAt)}
                 </li>
               ))}
             </ul>
@@ -169,9 +207,19 @@ export function MovimientoDetalleView({
       ) : null}
 
       {editableConRecalculo ? (
-        <FormularioEdicion detalle={detalle} productos={productos} clientes={clientes} lotes={lotes} />
+        <FormularioEdicion
+          detalle={detalle}
+          productos={productos}
+          clientes={clientes}
+          lotes={lotes}
+        />
       ) : (
-        <VistaSoloLectura detalle={detalle} esAdmin={esAdmin} puedeEscribir={puedeEscribir} lotes={lotes} />
+        <VistaSoloLectura
+          detalle={detalle}
+          esAdmin={esAdmin}
+          puedeEscribir={puedeEscribir}
+          lotes={lotes}
+        />
       )}
 
       <Historial historial={historial} />
@@ -195,7 +243,10 @@ function Acciones({
   if (detalle.estado === "con_nc_total") {
     const params = new URLSearchParams({ desde: detalle.id });
     return (
-      <Button variant="outline" render={<a href={`/movimientos/nuevo?${params}`} />}>
+      <Button
+        variant="outline"
+        render={<a href={`/movimientos/nuevo?${params}`} />}
+      >
         Cargar movimiento corregido
       </Button>
     );
@@ -216,19 +267,27 @@ function Acciones({
   return (
     <div className="flex items-center gap-2">
       <Dialog open={confirmar} onOpenChange={setConfirmar}>
-        <Button variant="ghost" className="text-destructive" onClick={() => setConfirmar(true)}>
+        <Button
+          variant="ghost"
+          className="text-destructive"
+          onClick={() => setConfirmar(true)}
+        >
           Anular
         </Button>
         <DialogContent className="sm:max-w-sm">
           <DialogHeader>
             <DialogTitle>¿Anular este movimiento?</DialogTitle>
             <DialogDescription>
-              Devuelve el stock/consignación afectada. No se puede deshacer, pero el movimiento
-              queda visible como anulado.
+              Devuelve el stock/consignación afectada. No se puede deshacer,
+              pero el movimiento queda visible como anulado.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setConfirmar(false)} disabled={anulando}>
+            <Button
+              variant="outline"
+              onClick={() => setConfirmar(false)}
+              disabled={anulando}
+            >
               Cancelar
             </Button>
             <Button
@@ -272,7 +331,9 @@ function FormularioEdicion({
   const [tipo, setTipo] = useState<TipoManual>(detalle.tipo as TipoManual);
   const [fecha, setFecha] = useState(detalle.fecha);
   const [clienteId, setClienteId] = useState(detalle.clienteId ?? "");
-  const [medioPago, setMedioPago] = useState<MedioPago>((detalle.medioPago as MedioPago) ?? "efectivo");
+  const [medioPago, setMedioPago] = useState<MedioPago>(
+    (detalle.medioPago as MedioPago) ?? "efectivo",
+  );
   const [loteId, setLoteId] = useState("");
   const [obs, setObs] = useState(detalle.observaciones ?? "");
   const [items, setItems] = useState(
@@ -326,7 +387,10 @@ function FormularioEdicion({
         <div className="grid gap-1.5">
           <Label className="text-xs">Tipo</Label>
           <Select
-            items={TIPOS_MANUAL.map((t) => ({ label: TIPO_LABEL[t], value: t }))}
+            items={TIPOS_MANUAL.map((t) => ({
+              label: TIPO_LABEL[t],
+              value: t,
+            }))}
             value={tipo}
             onValueChange={(v) => setTipo((v as TipoManual) ?? tipo)}
           >
@@ -334,25 +398,36 @@ function FormularioEdicion({
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              {TIPOS_MANUAL.filter((t) => EDITABLES_CON_RECALCULO.has(t)).map((t) => (
-                <SelectItem key={t} value={t}>
-                  {TIPO_LABEL[t]}
-                </SelectItem>
-              ))}
+              {TIPOS_MANUAL.filter((t) => EDITABLES_CON_RECALCULO.has(t)).map(
+                (t) => (
+                  <SelectItem key={t} value={t}>
+                    {TIPO_LABEL[t]}
+                  </SelectItem>
+                ),
+              )}
             </SelectContent>
           </Select>
         </div>
         <div className="grid gap-1.5">
           <Label className="text-xs">Fecha</Label>
-          <Input type="date" value={fecha} onChange={(e) => setFecha(e.target.value)} />
+          <Input
+            type="date"
+            value={fecha}
+            onChange={(e) => setFecha(e.target.value)}
+          />
         </div>
         {pideMedioPago ? (
           <div className="grid gap-1.5">
             <Label className="text-xs">Medio de pago</Label>
             <Select
-              items={MEDIOS_PAGO.map((m) => ({ label: MEDIO_PAGO_LABEL[m], value: m }))}
+              items={MEDIOS_PAGO.map((m) => ({
+                label: MEDIO_PAGO_LABEL[m],
+                value: m,
+              }))}
               value={medioPago}
-              onValueChange={(v) => setMedioPago((v as MedioPago) ?? "efectivo")}
+              onValueChange={(v) =>
+                setMedioPago((v as MedioPago) ?? "efectivo")
+              }
             >
               <SelectTrigger className="w-full">
                 <SelectValue />
@@ -425,7 +500,12 @@ function FormularioEdicion({
             onClick={() =>
               setItems((is) => [
                 ...is,
-                { key: crypto.randomUUID(), productoId: productos[0]?.id ?? "", cantidad: "1", ...parPrecio("neto", "") },
+                {
+                  key: crypto.randomUUID(),
+                  productoId: productos[0]?.id ?? "",
+                  cantidad: "1",
+                  ...parPrecio("neto", ""),
+                },
               ])
             }
           >
@@ -433,12 +513,19 @@ function FormularioEdicion({
           </Button>
         </div>
         {items.map((it, idx) => (
-          <div key={it.key} className="grid gap-2 sm:grid-cols-[1fr_6rem_8rem_8rem_auto]">
+          <div
+            key={it.key}
+            className="grid gap-2 sm:grid-cols-[1fr_6rem_8rem_8rem_auto]"
+          >
             <Select
               items={prodItems}
               value={it.productoId || null}
               onValueChange={(v) =>
-                setItems((is) => is.map((x) => (x.key === it.key ? { ...x, productoId: v ?? "" } : x)))
+                setItems((is) =>
+                  is.map((x) =>
+                    x.key === it.key ? { ...x, productoId: v ?? "" } : x,
+                  ),
+                )
               }
             >
               <SelectTrigger className="w-full">
@@ -456,7 +543,11 @@ function FormularioEdicion({
               type="number"
               value={it.cantidad}
               onChange={(e) =>
-                setItems((is) => is.map((x) => (x.key === it.key ? { ...x, cantidad: e.target.value } : x)))
+                setItems((is) =>
+                  is.map((x) =>
+                    x.key === it.key ? { ...x, cantidad: e.target.value } : x,
+                  ),
+                )
               }
             />
             {pidePrecio ? (
@@ -466,11 +557,17 @@ function FormularioEdicion({
                   step="any"
                   placeholder="Neto / u"
                   title="Precio neto / u"
-                  className={it.ancla !== "neto" ? "text-muted-foreground" : undefined}
+                  className={
+                    it.ancla !== "neto" ? "text-muted-foreground" : undefined
+                  }
                   value={it.precio}
                   onChange={(e) =>
                     setItems((is) =>
-                      is.map((x) => (x.key === it.key ? { ...x, ...parPrecio("neto", e.target.value) } : x)),
+                      is.map((x) =>
+                        x.key === it.key
+                          ? { ...x, ...parPrecio("neto", e.target.value) }
+                          : x,
+                      ),
                     )
                   }
                 />
@@ -479,11 +576,17 @@ function FormularioEdicion({
                   step="any"
                   placeholder="Con IVA / u"
                   title="Precio con IVA / u"
-                  className={it.ancla !== "bruto" ? "text-muted-foreground" : undefined}
+                  className={
+                    it.ancla !== "bruto" ? "text-muted-foreground" : undefined
+                  }
                   value={it.bruto}
                   onChange={(e) =>
                     setItems((is) =>
-                      is.map((x) => (x.key === it.key ? { ...x, ...parPrecio("bruto", e.target.value) } : x)),
+                      is.map((x) =>
+                        x.key === it.key
+                          ? { ...x, ...parPrecio("bruto", e.target.value) }
+                          : x,
+                      ),
                     )
                   }
                 />
@@ -498,7 +601,9 @@ function FormularioEdicion({
               <button
                 type="button"
                 className="text-xs text-destructive underline"
-                onClick={() => setItems((is) => is.filter((x) => x.key !== it.key))}
+                onClick={() =>
+                  setItems((is) => is.filter((x) => x.key !== it.key))
+                }
               >
                 Quitar {idx + 1}
               </button>
@@ -511,7 +616,11 @@ function FormularioEdicion({
 
       <div className="grid gap-1.5">
         <Label className="text-xs">Observaciones</Label>
-        <Textarea rows={2} value={obs} onChange={(e) => setObs(e.target.value)} />
+        <Textarea
+          rows={2}
+          value={obs}
+          onChange={(e) => setObs(e.target.value)}
+        />
       </div>
 
       {error ? <p className="text-sm text-destructive">{error}</p> : null}
@@ -543,7 +652,10 @@ function VistaSoloLectura({
 
   function guardarLibres() {
     startSaving(async () => {
-      const res = await editarCamposLibres(detalle.id, { medioPago: medioPago || null, observaciones: obs || null });
+      const res = await editarCamposLibres(detalle.id, {
+        medioPago: medioPago || null,
+        observaciones: obs || null,
+      });
       if (!res.ok) {
         toast.error(res.error);
         return;
@@ -555,16 +667,23 @@ function VistaSoloLectura({
 
   return (
     <div className="space-y-4 rounded-lg border p-4">
-      {!EDITABLES_CON_RECALCULO.has(detalle.tipo) && detalle.estado === "vigente" && !detalle.factura ? (
+      {!EDITABLES_CON_RECALCULO.has(detalle.tipo) &&
+      detalle.estado === "vigente" &&
+      !detalle.factura ? (
         <p className="rounded-md bg-muted/40 p-2 text-xs text-muted-foreground">
-          Las consignaciones todavía no se editan desde acá — anulá y cargá de nuevo si hace falta.
+          Las consignaciones todavía no se editan desde acá — anulá y cargá de
+          nuevo si hace falta.
         </p>
       ) : null}
 
       <div className="grid gap-2 text-sm sm:grid-cols-2">
         <div>
-          <span className="text-xs text-muted-foreground">Cliente / destino</span>
-          <p>{detalle.clienteSnapshot?.nombre ?? detalle.clienteNombre ?? "—"}</p>
+          <span className="text-xs text-muted-foreground">
+            Cliente / destino
+          </span>
+          <p>
+            {detalle.clienteSnapshot?.nombre ?? detalle.clienteNombre ?? "—"}
+          </p>
         </div>
         <div>
           <span className="text-xs text-muted-foreground">Fecha</span>
@@ -576,17 +695,24 @@ function VistaSoloLectura({
         <span className="text-xs text-muted-foreground">Ítems</span>
         <ul className="divide-y rounded-md border text-sm">
           {detalle.items.map((it) => (
-            <li key={it.id} className="flex items-center justify-between gap-2 px-3 py-2">
+            <li
+              key={it.id}
+              className="flex items-center justify-between gap-2 px-3 py-2"
+            >
               <span>
                 {it.cantidad}× {it.producto}
                 {it.precioNeto ? ` · ${fmtMoney(it.precioNeto)}/u neto` : ""}
                 {it.precioBruto ? ` · ${fmtMoney(it.precioBruto)}/u c/IVA` : ""}
               </span>
-              {esAdmin && detalle.estado === "vigente" && it.lotes.length === 1 ? (
+              {esAdmin &&
+              detalle.estado === "vigente" &&
+              it.lotes.length === 1 ? (
                 <ReasignarLote item={it} lotes={lotes} />
               ) : (
                 <span className="text-xs text-muted-foreground">
-                  {it.lotes.map((l) => `${l.loteNombre} ×${l.cantidad}`).join(" · ") || "—"}
+                  {it.lotes
+                    .map((l) => `${l.loteNombre} ×${l.cantidad}`)
+                    .join(" · ") || "—"}
                 </span>
               )}
             </li>
@@ -600,7 +726,10 @@ function VistaSoloLectura({
             <div className="grid gap-1.5">
               <Label className="text-xs">Medio de pago</Label>
               <Select
-                items={MEDIOS_PAGO.map((m) => ({ label: MEDIO_PAGO_LABEL[m], value: m }))}
+                items={MEDIOS_PAGO.map((m) => ({
+                  label: MEDIO_PAGO_LABEL[m],
+                  value: m,
+                }))}
                 value={medioPago || null}
                 onValueChange={(v) => setMedioPago(v ?? "")}
               >
@@ -619,9 +748,18 @@ function VistaSoloLectura({
           ) : null}
           <div className="grid gap-1.5 sm:col-span-2">
             <Label className="text-xs">Observaciones</Label>
-            <Textarea rows={2} value={obs} onChange={(e) => setObs(e.target.value)} />
+            <Textarea
+              rows={2}
+              value={obs}
+              onChange={(e) => setObs(e.target.value)}
+            />
           </div>
-          <Button size="sm" onClick={guardarLibres} disabled={saving} className="w-fit">
+          <Button
+            size="sm"
+            onClick={guardarLibres}
+            disabled={saving}
+            className="w-fit"
+          >
             {saving ? "Guardando…" : "Guardar"}
           </Button>
         </div>
@@ -687,8 +825,13 @@ function Historial({ historial }: { historial: CambioAuditoria[] }) {
         <ul className="mt-2 space-y-2 text-xs text-muted-foreground">
           {historial.map((h) => (
             <li key={h.id}>
-              <span className="font-mono">{fmtDateHora(h.createdAt)}</span> — {h.accion}
-              {h.datos ? <pre className="mt-0.5 whitespace-pre-wrap">{JSON.stringify(h.datos, null, 0)}</pre> : null}
+              <span className="font-mono">{fmtDateHora(h.createdAt)}</span> —{" "}
+              {h.accion}
+              {h.datos ? (
+                <pre className="mt-0.5 whitespace-pre-wrap">
+                  {JSON.stringify(h.datos, null, 0)}
+                </pre>
+              ) : null}
             </li>
           ))}
         </ul>

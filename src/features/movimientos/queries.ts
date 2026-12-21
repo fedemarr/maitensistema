@@ -17,13 +17,16 @@ import {
   stockLotes,
   auditoria,
 } from "@/db/schema";
-import { TIPOS_ORIGINALES, type EstadoFacturacion } from "@/features/afip/schema";
+import {
+  TIPOS_ORIGINALES,
+  type EstadoFacturacion,
+} from "@/features/afip/schema";
 import { nombreClienteSql } from "@/features/clientes/queries";
 import { nombreCliente } from "@/features/clientes/schema";
 import type { TipoManual } from "./schema";
 
-
 export type MovimientoRow = {
+  envioCobradoBruto: string;
   movimientoId: string;
   itemId: string;
   fecha: string;
@@ -82,6 +85,7 @@ export async function listMovimientos(
   const rows = await db
     .select({
       movimientoId: movimientos.id,
+      envioCobradoBruto: movimientos.envioCobradoBruto,
       itemId: movimientoItems.id,
       fecha: movimientos.fecha,
       tipo: movimientos.tipo,
@@ -114,10 +118,16 @@ export async function listMovimientos(
     .innerJoin(movimientos, eq(movimientoItems.movimientoId, movimientos.id))
     .innerJoin(productos, eq(movimientoItems.productoId, productos.id))
     .leftJoin(clientes, eq(movimientos.clienteId, clientes.id))
-    .leftJoin(perfilFacturacion, eq(perfilFacturacion.id, movimientos.facturacionPor))
+    .leftJoin(
+      perfilFacturacion,
+      eq(perfilFacturacion.id, movimientos.facturacionPor),
+    )
     .leftJoin(
       facturas,
-      and(eq(facturas.movimientoId, movimientos.id), inArray(facturas.tipoComprobante, TIPOS_ORIGINALES)),
+      and(
+        eq(facturas.movimientoId, movimientos.id),
+        inArray(facturas.tipoComprobante, TIPOS_ORIGINALES),
+      ),
     )
     .where(cond.length ? and(...cond) : undefined)
     .orderBy(desc(movimientos.fecha), desc(movimientos.createdAt))
@@ -145,6 +155,7 @@ export async function listMovimientos(
 
   return rows.map((r) => ({
     movimientoId: r.movimientoId,
+    envioCobradoBruto: r.envioCobradoBruto,
     itemId: r.itemId,
     fecha: r.fecha,
     tipo: r.tipo,
@@ -165,9 +176,13 @@ export async function listMovimientos(
     facturaEnviadoA: r.facturaEnviadoA,
     facturaEnviadaEn: r.facturaEnviadaEn,
     facturaEnvioError: r.facturaEnvioError,
-    estadoFacturacion: (r.estadoFacturacion as EstadoFacturacion | null) ?? null,
+    estadoFacturacion:
+      (r.estadoFacturacion as EstadoFacturacion | null) ?? null,
     facturaOrigen: r.facturaOrigen,
-    facturaConPdf: r.facturaOrigen === "externa" ? Boolean(r.facturaPdfPath) : Boolean(r.facturaId),
+    facturaConPdf:
+      r.facturaOrigen === "externa"
+        ? Boolean(r.facturaPdfPath)
+        : Boolean(r.facturaId),
     facturacionPor: r.facturacionPor,
     facturacionEn: r.facturacionEn,
     clienteCondicionIva: r.clienteCondicionIva,
@@ -204,6 +219,9 @@ export type MovimientoDetalleItem = {
 };
 
 export type MovimientoDetalle = {
+  envioCobradoBruto: string;
+  envioDescripcion: string | null;
+  tiendanubeTotal: string | null;
   id: string;
   fecha: string;
   tipo: TipoManual | "produccion";
@@ -211,7 +229,11 @@ export type MovimientoDetalle = {
   origen: string;
   clienteId: string | null;
   clienteNombre: string | null;
-  clienteSnapshot: { nombre?: string; doc?: string; condicionIva?: string } | null;
+  clienteSnapshot: {
+    nombre?: string;
+    doc?: string;
+    condicionIva?: string;
+  } | null;
   medioPago: string | null;
   observaciones: string | null;
   items: MovimientoDetalleItem[];
@@ -245,14 +267,23 @@ export type MovimientoDetalle = {
 };
 
 /** Todo lo necesario para ver/editar un movimiento. */
-export async function movimientoDetalle(id: string): Promise<MovimientoDetalle | null> {
-  const mov = await db.query.movimientos.findFirst({ where: eq(movimientos.id, id) });
+export async function movimientoDetalle(
+  id: string,
+): Promise<MovimientoDetalle | null> {
+  const mov = await db.query.movimientos.findFirst({
+    where: eq(movimientos.id, id),
+  });
   if (!mov) return null;
 
   const [cliente, perfilFact] = await Promise.all([
-    mov.clienteId ? db.query.clientes.findFirst({ where: eq(clientes.id, mov.clienteId) }) : null,
+    mov.clienteId
+      ? db.query.clientes.findFirst({ where: eq(clientes.id, mov.clienteId) })
+      : null,
     mov.facturacionPor
-      ? db.query.perfiles.findFirst({ where: eq(perfiles.id, mov.facturacionPor), columns: { nombre: true } })
+      ? db.query.perfiles.findFirst({
+          where: eq(perfiles.id, mov.facturacionPor),
+          columns: { nombre: true },
+        })
       : null,
   ]);
 
@@ -273,7 +304,10 @@ export async function movimientoDetalle(id: string): Promise<MovimientoDetalle |
     .where(eq(movimientoItems.movimientoId, id));
 
   const itemIds = itemsRows.map((i) => i.id);
-  const lotesPorItem = new Map<string, { loteId: string; loteNombre: string; cantidad: number }[]>();
+  const lotesPorItem = new Map<
+    string,
+    { loteId: string; loteNombre: string; cantidad: number }[]
+  >();
   if (itemIds.length) {
     const mils = await db
       .select({
@@ -287,7 +321,13 @@ export async function movimientoDetalle(id: string): Promise<MovimientoDetalle |
       .where(inArray(movimientoItemLotes.itemId, itemIds));
     for (const m of mils) {
       if (!lotesPorItem.has(m.itemId)) lotesPorItem.set(m.itemId, []);
-      lotesPorItem.get(m.itemId)!.push({ loteId: m.loteId, loteNombre: m.loteNombre, cantidad: m.cantidad });
+      lotesPorItem
+        .get(m.itemId)!
+        .push({
+          loteId: m.loteId,
+          loteNombre: m.loteNombre,
+          cantidad: m.cantidad,
+        });
     }
   }
 
@@ -295,7 +335,9 @@ export async function movimientoDetalle(id: string): Promise<MovimientoDetalle |
     where: eq(facturas.movimientoId, id),
     orderBy: (f, { asc }) => [asc(f.createdAt)],
   });
-  const original = todasFacturas.find((f) => (TIPOS_ORIGINALES as readonly string[]).includes(f.tipoComprobante));
+  const original = todasFacturas.find((f) =>
+    (TIPOS_ORIGINALES as readonly string[]).includes(f.tipoComprobante),
+  );
   const notas = todasFacturas.filter((f) => f.tipoComprobante.startsWith("NC"));
 
   return {
@@ -306,9 +348,14 @@ export async function movimientoDetalle(id: string): Promise<MovimientoDetalle |
     origen: mov.origen,
     clienteId: mov.clienteId,
     clienteNombre: cliente ? nombreCliente(cliente) : null,
-    clienteSnapshot: mov.clienteSnapshot ? safeParse(mov.clienteSnapshot) : null,
+    clienteSnapshot: mov.clienteSnapshot
+      ? safeParse(mov.clienteSnapshot)
+      : null,
     medioPago: mov.medioPago,
     observaciones: mov.observaciones,
+    envioCobradoBruto: mov.envioCobradoBruto,
+    envioDescripcion: mov.envioDescripcion,
+    tiendanubeTotal: mov.tiendanubeTotal,
     items: itemsRows.map((i) => ({
       id: i.id,
       productoId: i.productoId,
@@ -330,7 +377,8 @@ export async function movimientoDetalle(id: string): Promise<MovimientoDetalle |
           cae: original.cae,
           origen: original.origen,
           fechaEmision: original.fechaEmision,
-          conPdf: original.origen === "externa" ? Boolean(original.pdfPath) : true,
+          conPdf:
+            original.origen === "externa" ? Boolean(original.pdfPath) : true,
           enviada: original.enviada,
           enviadoA: original.enviadoA,
           enviadaEn: original.enviadaEn,
@@ -339,7 +387,8 @@ export async function movimientoDetalle(id: string): Promise<MovimientoDetalle |
       : null,
     facturacionPor: perfilFact?.nombre ?? null,
     facturacionEn: mov.facturacionEn,
-    estadoFacturacion: (mov.estadoFacturacion as EstadoFacturacion | null) ?? null,
+    estadoFacturacion:
+      (mov.estadoFacturacion as EstadoFacturacion | null) ?? null,
     clienteCondicionIva: cliente?.condicionIva ?? null,
     notasCredito: notas.map((n) => ({
       id: n.id,
@@ -362,9 +411,14 @@ export type CambioAuditoria = {
 };
 
 /** Historial de cambios de un movimiento (auditoría genérica, política B). */
-export async function historialMovimiento(movimientoId: string): Promise<CambioAuditoria[]> {
+export async function historialMovimiento(
+  movimientoId: string,
+): Promise<CambioAuditoria[]> {
   const rows = await db.query.auditoria.findMany({
-    where: and(eq(auditoria.entidad, "movimiento"), eq(auditoria.entidadId, movimientoId)),
+    where: and(
+      eq(auditoria.entidad, "movimiento"),
+      eq(auditoria.entidadId, movimientoId),
+    ),
     orderBy: (a, { desc }) => [desc(a.createdAt)],
   });
   return rows.map((r) => ({
@@ -379,10 +433,19 @@ export async function historialMovimiento(movimientoId: string): Promise<CambioA
 /** Lotes con stock disponible de un producto (para reasignar lote, solo admin). */
 export async function lotesConStock(productoId: string) {
   return db
-    .select({ loteId: stockLotes.loteId, nombre: lotes.nombre, disponible: stockLotes.unidadesEnDeposito })
+    .select({
+      loteId: stockLotes.loteId,
+      nombre: lotes.nombre,
+      disponible: stockLotes.unidadesEnDeposito,
+    })
     .from(stockLotes)
     .innerJoin(lotes, eq(stockLotes.loteId, lotes.id))
-    .where(and(eq(stockLotes.productoId, productoId), gte(stockLotes.unidadesEnDeposito, 1)))
+    .where(
+      and(
+        eq(stockLotes.productoId, productoId),
+        gte(stockLotes.unidadesEnDeposito, 1),
+      ),
+    )
     .orderBy(asc(lotes.fecha));
 }
 
@@ -422,7 +485,9 @@ export async function listClientesActivos() {
       condicionIva: clientes.condicionIva,
       docTipo: clientes.docTipo,
       docNumero: clientes.docNumero,
-      mail: sql<string | null>`coalesce(nullif(trim(${clientes.mailFacturacion}), ''), nullif(trim(${clientes.mailContacto}), ''))`,
+      mail: sql<
+        string | null
+      >`coalesce(nullif(trim(${clientes.mailFacturacion}), ''), nullif(trim(${clientes.mailContacto}), ''))`,
       // Mismo criterio que domicilioFiscal() / el control previo al Facturar.
       tieneDomicilio: sql<boolean>`concat_ws('', trim(${clientes.domCalle}), trim(${clientes.domLocalidad}), trim(${clientes.domProvincia})) <> ''`,
     })
@@ -431,7 +496,9 @@ export async function listClientesActivos() {
     .orderBy(asc(nombreClienteSql));
   return rows;
 }
-export type ClienteActivo = Awaited<ReturnType<typeof listClientesActivos>>[number];
+export type ClienteActivo = Awaited<
+  ReturnType<typeof listClientesActivos>
+>[number];
 
 /** Consignaciones abiertas de un cliente para un producto (para venta/devolución). */
 export async function consignacionesAbiertas(

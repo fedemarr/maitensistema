@@ -1,3 +1,5 @@
+import { importesPedido } from "./importes";
+import { actualizarVentaTienda, cancelarVentaTienda } from "./venta";
 import "server-only";
 
 import { createHmac, timingSafeEqual } from "node:crypto";
@@ -38,11 +40,19 @@ export function verificarFirma(rawBody: string, firma: string | null): boolean {
     const b = Buffer.from(dado);
     return a.length === b.length && timingSafeEqual(a, b);
   };
-  const ok = iguales(mac.toString("hex"), recibida.toLowerCase()) || iguales(mac.toString("base64"), recibida);
+  const ok =
+    iguales(mac.toString("hex"), recibida.toLowerCase()) ||
+    iguales(mac.toString("base64"), recibida);
   if (!ok) {
     // Sin datos sensibles: solo el formato, para diagnosticar.
-    const formato = /^[0-9a-f]{64}$/i.test(recibida) ? "hex" : /^[A-Za-z0-9+/]{43}=$/.test(recibida) ? "base64" : "otro";
-    console.warn(`webhook tiendanube: firma no coincide (formato ${formato}, largo ${recibida.length})`);
+    const formato = /^[0-9a-f]{64}$/i.test(recibida)
+      ? "hex"
+      : /^[A-Za-z0-9+/]{43}=$/.test(recibida)
+        ? "base64"
+        : "otro";
+    console.warn(
+      `webhook tiendanube: firma no coincide (formato ${formato}, largo ${recibida.length})`,
+    );
   }
   return ok;
 }
@@ -86,6 +96,7 @@ export async function procesarPedido(
   }
 
   const base = {
+    pedidoJson: JSON.stringify(order),
     numero: order.number,
     fechaPedido: order.created_at.slice(0, 10),
     comprador: order.contact_name ?? null,
@@ -104,45 +115,30 @@ export async function procesarPedido(
     where: eq(movimientos.origenExterno, externo),
     columns: { id: true },
   });
-  if (yaExiste) {
-    // Ya cargado: se actualiza el estado (pagó, se canceló…) y se conservan
-    // los avisos de líneas sin mapear de la primera carga.
-    const previo = await db.query.pedidosTiendanube.findFirst({
-      where: eq(pedidosTiendanube.orderId, String(orderId)),
-      columns: { avisos: true },
-    });
-    const sinMapearPrevio = leerAvisos(previo?.avisos).filter((a) =>
-      a.startsWith("Línea sin mapear"),
-    );
-    if (order.status === "cancelled")
-      avisos.push("Cancelado en Tienda Nube después de cargarse: anulá la venta en Movimientos.");
-    const todos = [...sinMapearPrevio, ...avisos];
-    await registrarPedido(
-      orderId,
-      {
-        ...base,
-        resultado: todos.length ? "cargado_con_aviso" : "cargado",
-        avisos: todos,
-        error: null,
-        movimientoId: yaExiste.id,
-      },
-      origen,
-    );
-    return { ok: true, resultado: todos.length ? "cargado_con_aviso" : "cargado", movimientoId: yaExiste.id };
-  }
-
   if (order.status === "cancelled") {
+    const cancelada = yaExiste ? await cancelarVentaTienda(yaExiste.id) : true;
     await registrarPedido(
       orderId,
       {
         ...base,
-        resultado: "cancelado",
-        avisos: ["Cancelado en Tienda Nube antes de cargarse: no se generó venta."],
+        resultado: cancelada ? "cancelado" : "cargado_con_aviso",
+        movimientoId: yaExiste?.id,
+        avisos: cancelada
+          ? [
+              "Pedido cancelado; la venta pendiente se anuló completa cuando correspondía.",
+            ]
+          : [
+              "Cancelado en Tienda Nube con comprobante emitido: requiere nota de crédito por productos y envío.",
+            ],
         error: null,
       },
       origen,
     );
-    return { ok: true, resultado: "cancelado", movimientoId: null };
+    return {
+      ok: true,
+      resultado: cancelada ? "cancelado" : "cargado_con_aviso",
+      movimientoId: yaExiste?.id ?? null,
+    };
   }
 
   // Reunir los SKU objetivo: líneas simples + componentes de cada combo.
@@ -198,22 +194,27 @@ export async function procesarPedido(
 
   // Aplanar cada línea del pedido en subrenglones a nivel producto del
   // sistema, resolviendo combos. Tiendanube guarda el precio con IVA.
-  type Sub = { pid: string; cantidad: number; netoUnit: number; brutoUnit?: number };
+  type Sub = {
+    pid: string;
+    cantidad: number;
+    netoUnit: number;
+    brutoUnit?: number;
+  };
   const subs: Sub[] = [];
   const sinMapear: string[] = [];
 
   // Descuento del pedido (cupón, medio de pago): se reparte proporcional entre
   // los renglones para que la venta quede por lo que se cobró. El envío no es
   // venta de producto y no entra.
-  const subtotal = Number(order.subtotal) || 0;
-  const descuento = Math.min(Math.max(Number(order.discount) || 0, 0), subtotal);
-  const factor = subtotal > 0 ? (subtotal - descuento) / subtotal : 1;
-  const precioCobrado = (price: string) => round2(Number(price) * factor);
+  const fin = importesPedido(order),
+    descuento = fin.descuento;
+  const precioCobrado = (index: number, cantidad: number) =>
+    round2(fin.objetivos[index] / cantidad);
 
-  for (const l of order.products) {
+  for (const [lineIndex, l] of order.products.entries()) {
     const comps = componentesDeCombo(l.sku);
     if (comps) {
-      const netoComboUnit = round2(precioCobrado(l.price) / IVA);
+      const netoComboUnit = precioCobrado(lineIndex, l.quantity);
       const netosUnit = repartirCombo(netoComboUnit, comps, retailPorSku);
       comps.forEach((c, i) => {
         const pid = idPorSku.get(c.sku.toLowerCase());
@@ -224,7 +225,8 @@ export async function procesarPedido(
         subs.push({
           pid,
           cantidad: l.quantity * c.cantidad,
-          netoUnit: netosUnit[i],
+          netoUnit: round2(netosUnit[i] / IVA),
+          brutoUnit: netosUnit[i],
         });
       });
       continue;
@@ -237,17 +239,24 @@ export async function procesarPedido(
     subs.push({
       pid,
       cantidad: l.quantity,
-      netoUnit: round2(precioCobrado(l.price) / IVA),
+      netoUnit: round2(precioCobrado(lineIndex, l.quantity) / IVA),
       // Adenda v1.7: el precio de Tienda Nube ya es con IVA → es el ancla.
-      brutoUnit: precioCobrado(l.price),
+      brutoUnit: precioCobrado(lineIndex, l.quantity),
     });
   }
 
   // Fusionar subrenglones por producto (precio neto por unidad = promedio
   // ponderado por cantidad).
-  const porProducto = new Map<string, { cantidad: number; netoTotal: number; brutos: Set<number> }>();
+  const porProducto = new Map<
+    string,
+    { cantidad: number; netoTotal: number; brutos: Set<number> }
+  >();
   for (const s of subs) {
-    const e = porProducto.get(s.pid) ?? { cantidad: 0, netoTotal: 0, brutos: new Set<number>() };
+    const e = porProducto.get(s.pid) ?? {
+      cantidad: 0,
+      netoTotal: 0,
+      brutos: new Set<number>(),
+    };
     e.cantidad += s.cantidad;
     e.netoTotal += s.cantidad * s.netoUnit;
     e.brutos.add(s.brutoUnit ?? NaN);
@@ -257,8 +266,17 @@ export async function procesarPedido(
     // Un único precio con IVA (sin combos mezclados) → se guarda ese bruto como ancla.
     const [bruto] = [...e.brutos];
     return e.brutos.size === 1 && Number.isFinite(bruto)
-      ? { productoId, cantidad: e.cantidad, precioBruto: bruto, precioAncla: "bruto" as const }
-      : { productoId, cantidad: e.cantidad, precioNeto: round2(e.netoTotal / e.cantidad) };
+      ? {
+          productoId,
+          cantidad: e.cantidad,
+          precioBruto: bruto,
+          precioAncla: "bruto" as const,
+        }
+      : {
+          productoId,
+          cantidad: e.cantidad,
+          precioNeto: round2(e.netoTotal / e.cantidad),
+        };
   });
 
   if (items.length === 0) {
@@ -271,7 +289,8 @@ export async function procesarPedido(
         resultado: "sin_cargar",
         avisos: [
           ...sinMapear.map(
-            (l) => `Línea sin mapear: ${l}. Cargá ese SKU en el producto (o en combos) y tocá "Reprocesar".`,
+            (l) =>
+              `Línea sin mapear: ${l}. Cargá ese SKU en el producto (o en combos) y tocá "Reprocesar".`,
           ),
           ...avisos,
         ],
@@ -287,27 +306,73 @@ export async function procesarPedido(
     );
 
   const clienteId = await clienteDelPedido(
-    order.contact_name,
-    order.contact_email,
-    order.contact_identification,
+    order.contact_name ?? order.customer?.name ?? null,
+    order.contact_email ?? order.customer?.email ?? null,
+    order.contact_identification ?? order.customer?.identification ?? null,
+    order.customer?.id ?? -order.id,
   );
+
+  const cierre = round2(
+    items.reduce(
+      (a, i) =>
+        a + i.cantidad * (i.precioBruto ?? round2((i.precioNeto ?? 0) * IVA)),
+      0,
+    ) +
+      fin.envio -
+      fin.total,
+  );
+  if (Math.abs(cierre) > 0.05)
+    avisos.push(
+      `El total no cierra (diferencia $ ${cierre.toFixed(2)}). Revisá productos, descuentos y envío antes de facturar.`,
+    );
+  if (yaExiste) {
+    avisos.push(
+      ...(await actualizarVentaTienda(
+        yaExiste.id,
+        fin,
+        items,
+        clienteId,
+        origen,
+      )),
+    );
+    const resultado: ResultadoPedido = avisos.length
+      ? "cargado_con_aviso"
+      : "cargado";
+    await registrarPedido(
+      orderId,
+      { ...base, resultado, avisos, error: null, movimientoId: yaExiste.id },
+      origen,
+    );
+    return { ok: true, resultado, movimientoId: yaExiste.id };
+  }
 
   const res = await crearMovimientoComo(
     {
+      envioCobradoBruto: fin.envio,
+      envioDescripcion: fin.descripcion,
       tipo: "venta",
       fecha: order.created_at.slice(0, 10),
       clienteId,
       medioPago: "tienda_nube",
       loteId: "",
       observaciones: `Tiendanube #${order.number}${
-        descuento > 0 ? ` · descuento ${descuento.toFixed(2).replace(".", ",")}` : ""
+        descuento > 0
+          ? ` · descuento ${descuento.toFixed(2).replace(".", ",")}`
+          : ""
       }${sinMapear.length ? ` · ${sinMapear.length} línea(s) sin mapear` : ""}${
-        order.payment_status !== "paid" ? ` · pago ${PAGO_LABEL[order.payment_status] ?? order.payment_status}` : ""
+        order.payment_status !== "paid"
+          ? ` · pago ${PAGO_LABEL[order.payment_status] ?? order.payment_status}`
+          : ""
       }`,
       items,
     },
     null,
-    { origen: "tiendanube", origenExterno: externo },
+    {
+      origen: "tiendanube",
+      origenExterno: externo,
+      envioCostoTienda: fin.costoTienda,
+      tiendanubeTotal: fin.total,
+    },
   ).catch((e: unknown) => ({
     ok: false as const,
     error: e instanceof Error ? e.message : String(e),
@@ -321,7 +386,9 @@ export async function procesarPedido(
       columns: { id: true },
     });
     if (otro) {
-      const resultado: ResultadoPedido = avisos.length ? "cargado_con_aviso" : "cargado";
+      const resultado: ResultadoPedido = avisos.length
+        ? "cargado_con_aviso"
+        : "cargado";
       await registrarPedido(
         orderId,
         { ...base, resultado, avisos, error: null, movimientoId: otro.id },
@@ -331,7 +398,12 @@ export async function procesarPedido(
     }
     await registrarPedido(
       orderId,
-      { ...base, resultado: "error", avisos, error: `No se pudo cargar la venta: ${res.error}` },
+      {
+        ...base,
+        resultado: "error",
+        avisos,
+        error: `No se pudo cargar la venta: ${res.error}`,
+      },
       origen,
     );
     return { ok: false, error: res.error };
@@ -348,7 +420,9 @@ export async function procesarPedido(
   // Adenda v1.5 §7: la venta de Tienda Nube entra PENDIENTE de facturar, como
   // cualquier otra. Nunca se factura sola: la emite Nati con el botón (o la carga
   // como externa si ya la hizo en ARCA). El contador de Inicio se la muestra.
-  const resultado: ResultadoPedido = avisos.length ? "cargado_con_aviso" : "cargado";
+  const resultado: ResultadoPedido = avisos.length
+    ? "cargado_con_aviso"
+    : "cargado";
   await registrarPedido(
     orderId,
     { ...base, resultado, avisos, error: null, movimientoId: res.id },
@@ -358,11 +432,7 @@ export async function procesarPedido(
 }
 
 export type ResultadoPedido =
-  | "cargado"
-  | "cargado_con_aviso"
-  | "sin_cargar"
-  | "cancelado"
-  | "error";
+  "cargado" | "cargado_con_aviso" | "sin_cargar" | "cancelado" | "error";
 
 function leerAvisos(s: string | null | undefined): string[] {
   try {
@@ -380,6 +450,7 @@ function leerAvisos(s: string | null | undefined): string[] {
 export async function registrarPedido(
   orderId: number,
   d: {
+    pedidoJson?: string;
     resultado: ResultadoPedido;
     numero?: number;
     fechaPedido?: string;
@@ -398,8 +469,12 @@ export async function registrarPedido(
   });
   const avisos = JSON.stringify(d.avisos ?? leerAvisos(previo?.avisos));
   const cambio =
-    !previo || previo.avisos !== avisos || previo.resultado !== d.resultado || (previo.error ?? null) !== (d.error ?? null);
+    !previo ||
+    previo.avisos !== avisos ||
+    previo.resultado !== d.resultado ||
+    (previo.error ?? null) !== (d.error ?? null);
   const datos = {
+    pedidoJson: d.pedidoJson ?? previo?.pedidoJson,
     resultado: d.resultado,
     avisos,
     error: d.error === undefined ? (previo?.error ?? null) : d.error,
@@ -443,7 +518,9 @@ export async function anotarEventoIntegracion(
   datos[campo] = {
     ...valor,
     fecha: new Date().toISOString(),
-    ...(campo === "firmaInvalida" ? { veces: (Number(prev.veces) || 0) + 1 } : {}),
+    ...(campo === "firmaInvalida"
+      ? { veces: (Number(prev.veces) || 0) + 1 }
+      : {}),
   };
   await db
     .update(integraciones)
@@ -461,6 +538,7 @@ async function clienteDelPedido(
   nombre: string | null,
   email: string | null,
   identificacion: string | null,
+  customerId?: number,
 ): Promise<string> {
   const doc = (identificacion ?? "").replace(/\D/g, "");
   // DNI (7-8 dígitos) o CUIT (11); cualquier otra cosa se ignora.
@@ -487,6 +565,35 @@ async function clienteDelPedido(
     return nuevo.id;
   }
 
+  if (nombre?.trim() || email || customerId) {
+    const marca = customerId ? `Tienda Nube customer:${customerId}` : null;
+    const [existente] = await db
+      .select({ id: clientes.id })
+      .from(clientes)
+      .where(
+        marca
+          ? eq(clientes.notas, marca)
+          : email
+            ? sql`lower(${clientes.mailContacto})=lower(${email})`
+            : sql`false`,
+      )
+      .limit(1);
+    if (existente) return existente.id;
+    const [nuevo] = await db
+      .insert(clientes)
+      .values({
+        razonSocial: nombre?.trim() || email || "Comprador Tienda Nube",
+        tipo: "particular",
+        mailContacto: email,
+        docTipo: "sin_doc",
+        canal: "Tienda Nube",
+        notas:
+          marca ??
+          "Alta automática desde Tienda Nube; completar identificación",
+      })
+      .returning({ id: clientes.id });
+    return nuevo.id;
+  }
   const generico = await db.query.clientes.findFirst({
     where: sql`lower(${clientes.razonSocial}) = lower(${CLIENTE_TN})`,
     columns: { id: true },
@@ -541,7 +648,8 @@ function safeParse(s: string): Record<string, unknown> {
  */
 export async function controlarPedidos(dias = 60, origen = "control_diario") {
   const cred = await credencialesTN();
-  if (!cred) throw new Error("La integración con Tienda Nube no está conectada.");
+  if (!cred)
+    throw new Error("La integración con Tienda Nube no está conectada.");
   const desde = new Date(Date.now() - dias * 86_400_000).toISOString();
   const [enTienda, registrados, webhooks] = await Promise.all([
     getOrdersDesde(cred.storeId, cred.token, desde),
@@ -555,6 +663,7 @@ export async function controlarPedidos(dias = 60, origen = "control_diario") {
   for (const o of enTienda) {
     const r = porId.get(String(o.id));
     const hayQue =
+      r?.estadoTienda !== "cancelled" ||
       !r ||
       r.resultado === "error" ||
       r.resultado === "sin_cargar" ||
@@ -573,7 +682,9 @@ export async function controlarPedidos(dias = 60, origen = "control_diario") {
     errores,
     /** Eventos registrados en la tienda que apuntan a este sistema (null = no se pudo leer). */
     webhooks: webhooks
-      ? webhooks.filter((w) => w.url.includes("/api/tiendanube/webhook")).map((w) => ({ evento: w.event, url: w.url }))
+      ? webhooks
+          .filter((w) => w.url.includes("/api/tiendanube/webhook"))
+          .map((w) => ({ evento: w.event, url: w.url }))
       : null,
     fecha: new Date().toISOString(),
   };

@@ -57,6 +57,10 @@ export default async function ReportesPage({
     (a, m) => ({
       unidades: a.unidades + m.unidades,
       ingresos: a.ingresos + m.ingresos,
+      ingresosEnvios: a.ingresosEnvios + m.ingresosEnvios,
+      costoEnvios: a.costoEnvios + m.costoEnvios,
+      resultadoEnvios: a.resultadoEnvios + m.resultadoEnvios,
+      otrosIngresos: a.otrosIngresos + m.otrosIngresos,
       cmv: a.cmv + m.cmv,
       bruto: a.bruto + m.bruto,
       desvios: a.desvios + m.desvios,
@@ -70,6 +74,10 @@ export default async function ReportesPage({
     {
       unidades: 0,
       ingresos: 0,
+      ingresosEnvios: 0,
+      costoEnvios: 0,
+      resultadoEnvios: 0,
+      otrosIngresos: 0,
       cmv: 0,
       bruto: 0,
       desvios: 0,
@@ -109,7 +117,11 @@ export default async function ReportesPage({
       v: fmtNumber(actual.unidades),
       d: "Venta + venta desde consignación",
     },
-    { k: "Ingresos", v: fmtMoney(actual.ingresos), d: "Netos de IVA" },
+    {
+      k: "Ingresos por productos",
+      v: fmtMoney(actual.ingresos),
+      d: "Netos de IVA",
+    },
     { k: "CMV", v: fmtMoney(actual.cmv), d: "Al costo promedio (PPP)" },
     {
       k: "Resultado bruto",
@@ -124,6 +136,10 @@ export default async function ReportesPage({
     ["− Co-branding (a costo)", -actual.coBranding],
     ["− Salidas no-venta a costo", -actual.salidasNoVenta],
     ["− Pérdida por insumos", -actual.perdidaInsumos],
+    ["+ Otros ingresos por ventas", actual.otrosIngresos, false],
+    ["+ Ingresos por envíos cobrados", actual.ingresosEnvios, false],
+    ["− Costo de envíos", -actual.costoEnvios, false],
+    ["Resultado de envíos (incluido arriba)", actual.resultadoEnvios, false],
     ["RESULTADO ANTES DE COSTOS FIJOS", actual.antesCostosFijos, true],
     ["− Gastos reales devengados", -actual.costosFijos],
     ["RESULTADO (EBIT)", actual.ebit, true],
@@ -361,7 +377,7 @@ export default async function ReportesPage({
                       total.unidades && fmtNumber(total.unidades),
                     ],
                     [
-                      "Ingresos",
+                      "Ingresos por productos",
                       (m) => fmtMoney(m.ingresos),
                       fmtMoney(total.ingresos),
                     ],
@@ -390,6 +406,26 @@ export default async function ReportesPage({
                       "− Pérdida insumos",
                       (m) => fmtMoney(-m.perdidaInsumos),
                       fmtMoney(-total.perdidaInsumos),
+                    ],
+                    [
+                      "+ Ingresos por envíos cobrados",
+                      (m) => fmtMoney(m.ingresosEnvios),
+                      fmtMoney(total.ingresosEnvios),
+                    ],
+                    [
+                      "− Costo de envíos",
+                      (m) => fmtMoney(-m.costoEnvios),
+                      fmtMoney(-total.costoEnvios),
+                    ],
+                    [
+                      "Resultado de envíos",
+                      (m) => fmtMoney(m.resultadoEnvios),
+                      fmtMoney(total.resultadoEnvios),
+                    ],
+                    [
+                      "Otros ingresos",
+                      (m) => fmtMoney(m.otrosIngresos),
+                      fmtMoney(total.otrosIngresos),
                     ],
                     [
                       "ANTES DE COSTOS FIJOS",
