@@ -265,7 +265,7 @@ si tiene comprobante se pide NC, sin emitirla automáticamente.
 
 Publicación: respaldo con `scripts/release-backup.mts`, ensayo con
 `scripts/release-rehearse-envios.mts`, aplicar `pnpm db:migrate`, y luego:
-`node --conditions=react-server --env-file=.env.local node_modules/tsx/dist/cli.mjs scripts/migrate-envios.mts --apply`.
+`node --env-file=.env.local node_modules/tsx/dist/cli.mjs --conditions=react-server scripts/migrate-envios.mts --apply`.
 Sin `--apply`, el script prepara un plan privado en `backups/envio-factura/`.
 Solo relee pedidos que ya tienen venta: no agrega enero-agosto ni vuelve a
 emitir facturas. Las autorizadas conservan CAE, importes, ítems y asientos.

@@ -1,6 +1,7 @@
 import postgres from "postgres";
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
+import { getOrder } from "../src/features/tiendanube/api";
 import { importesPedido } from "../src/features/tiendanube/importes";
 const db = postgres(process.env.DATABASE_URL!, { max: 1, prepare: false });
 try {
@@ -25,17 +26,8 @@ try {
     const id = Number(v.origen_externo.split(":")[1]);
     if (!Number.isSafeInteger(id))
       throw Error("Referencia de pedido inválida.");
-    const r = await fetch(
-      `https://api.tiendanube.com/v1/${cred.store_id}/orders/${id}`,
-      {
-        headers: {
-          Authentication: `bearer ${cred.access_token}`,
-          "User-Agent": "Maiten Sistema (fedenez11@gmail.com)",
-        },
-      },
-    );
-    if (!r.ok) throw Error(`No se pudo leer el pedido (HTTP ${r.status}).`);
-    const order = await r.json();
+    // Mismo cliente de la API que usa la app (encabezados incluidos).
+    const order = await getOrder(cred.store_id, cred.access_token, id);
     const fin = importesPedido(order);
     plan.push({
       movimientoId: v.id,
